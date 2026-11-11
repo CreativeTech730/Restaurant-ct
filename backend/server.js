@@ -8,6 +8,7 @@ const cookieParser = require("cookie-parser");
 const pool = require("./config/db");
 
 const authRoutes = require("./routes/authRoutes");
+const dashboardRoutes = require("./routes/dashboardRoutes");
 
 const app = express();
 
@@ -53,6 +54,9 @@ app.get("/api/health", async (req, res) => {
 
 // Authentication endpoints
 app.use("/api/auth", authRoutes);
+
+// Dashboard endpoints
+app.use("/api/dashboard", dashboardRoutes);
 
 const PORT = process.env.PORT || 5000;
 
