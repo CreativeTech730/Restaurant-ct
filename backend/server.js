@@ -7,24 +7,30 @@ const helmet = require("helmet");
 const cookieParser = require("cookie-parser");
 const pool = require("./config/db");
 
+// Import API routes
 const authRoutes = require("./routes/authRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
+const restaurantRoutes = require("./routes/restaurantRoutes");
 
 const app = express();
 
 app.disable("x-powered-by");
 
+// Security middleware
 app.use(helmet());
 
+// CORS configuration
 app.use(cors({
   origin: process.env.FRONTEND_URL || "http://localhost:5173",
   credentials: true
 }));
 
+// Request parsing middleware
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
+// Backend home route
 app.get("/", (req, res) => {
   res.json({
     success: true,
@@ -32,6 +38,7 @@ app.get("/", (req, res) => {
   });
 });
 
+// Database health check
 app.get("/api/health", async (req, res) => {
   try {
     await pool.query("SELECT 1");
@@ -58,6 +65,23 @@ app.use("/api/auth", authRoutes);
 // Dashboard endpoints
 app.use("/api/dashboard", dashboardRoutes);
 
+// Restaurant profile endpoints
+app.use("/api/restaurant", restaurantRoutes);
+
+// Global error handler
+app.use((error, req, res, next) => {
+  console.error("Backend error:", error);
+
+  res.status(error.status || 500).json({
+    success: false,
+    message:
+      process.env.NODE_ENV === "development"
+        ? error.message
+        : "Internal server error"
+  });
+});
+
+// Start server
 const PORT = process.env.PORT || 5000;
 
 app.listen(PORT, () => {

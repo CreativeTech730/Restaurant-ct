@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { useNavigate } from "react-router-dom";
@@ -28,7 +27,7 @@ import {
   IndianRupee,
   TrendingUp,
   CalendarDays,
-  MoreHorizontal
+  MoreHorizontal,
 } from "lucide-react";
 
 const navigation = [
@@ -38,8 +37,8 @@ const navigation = [
       { name: "Dashboard", icon: LayoutDashboard },
       { name: "POS Billing", icon: ShoppingCart },
       { name: "Orders", icon: ClipboardList },
-      { name: "Tables", icon: Utensils }
-    ]
+      { name: "Tables", icon: Utensils },
+    ],
   },
   {
     title: "RESTAURANT",
@@ -49,16 +48,16 @@ const navigation = [
       { name: "Inventory", icon: Package },
       { name: "Purchases", icon: ShoppingBag },
       { name: "Customers", icon: Users },
-      { name: "Staff", icon: UserRound }
-    ]
+      { name: "Staff", icon: UserRound },
+    ],
   },
   {
     title: "INSIGHTS",
     items: [
       { name: "Reports", icon: BarChart3 },
-      { name: "Settings", icon: Settings }
-    ]
-  }
+      { name: "Settings", icon: Settings },
+    ],
+  },
 ];
 
 function Dashboard() {
@@ -87,7 +86,7 @@ function Dashboard() {
 
       setDashboardError(
         error.response?.data?.message ||
-        "Unable to load your restaurant dashboard."
+          "Unable to load your restaurant dashboard.",
       );
     } finally {
       setDashboardLoading(false);
@@ -101,11 +100,9 @@ function Dashboard() {
   const restaurant = dashboardData?.restaurant;
   const statsData = dashboardData?.stats;
 
-  const restaurantName =
-    restaurant?.name || "My Restaurant";
+  const restaurantName = restaurant?.name || "My Restaurant";
 
-  const restaurantRole =
-    restaurant?.role || "Owner";
+  const restaurantRole = restaurant?.role || "Owner";
 
   // Format currency using the restaurant's configured currency
   const formatCurrency = (amount) => {
@@ -116,7 +113,7 @@ function Dashboard() {
     return new Intl.NumberFormat("en-IN", {
       style: "currency",
       currency: restaurant?.currency || "INR",
-      maximumFractionDigits: 2
+      maximumFractionDigits: 2,
     }).format(Number(amount));
   };
 
@@ -130,8 +127,12 @@ function Dashboard() {
   };
 
   const handleNavigation = (name) => {
-    setActivePage(name);
     setSidebarOpen(false);
+    if (name === "Settings") {
+      navigate("/settings/restaurant");
+      return;
+    }
+    setActivePage(name);
   };
 
   // Real statistics will be supplied by the backend
@@ -141,34 +142,33 @@ function Dashboard() {
       value: formatCurrency(statsData?.todaySales),
       description: "Today's actual sales",
       icon: IndianRupee,
-      color: "green"
+      color: "green",
     },
     {
       title: "Total Orders",
       value: statsData?.totalOrders ?? "—",
       description: "Orders recorded today",
       icon: ShoppingCart,
-      color: "blue"
+      color: "blue",
     },
     {
       title: "Total Customers",
       value: statsData?.totalCustomers ?? "—",
       description: "Registered customers",
       icon: Users,
-      color: "purple"
+      color: "purple",
     },
     {
       title: "Pending Orders",
       value: statsData?.pendingOrders ?? "—",
       description: "Orders awaiting completion",
       icon: Clock,
-      color: "orange"
-    }
+      color: "orange",
+    },
   ];
 
   return (
     <div className="app-shell">
-
       {/* Mobile sidebar overlay */}
       {sidebarOpen && (
         <button
@@ -179,11 +179,7 @@ function Dashboard() {
       )}
 
       {/* Sidebar */}
-      <aside
-        className={`app-sidebar ${
-          sidebarOpen ? "sidebar-open" : ""
-        }`}
-      >
+      <aside className={`app-sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
         <div className="sidebar-brand">
           <div className="brand-symbol">
             <Utensils size={22} />
@@ -221,16 +217,12 @@ function Dashboard() {
         <nav className="sidebar-navigation">
           {navigation.map((group) => (
             <div className="nav-group" key={group.title}>
-              <p className="nav-group-title">
-                {group.title}
-              </p>
+              <p className="nav-group-title">{group.title}</p>
 
               {group.items.map(({ name, icon: Icon }) => (
                 <button
                   key={name}
-                  className={`nav-item ${
-                    activePage === name ? "active" : ""
-                  }`}
+                  className={`nav-item ${activePage === name ? "active" : ""}`}
                   onClick={() => handleNavigation(name)}
                 >
                   <Icon size={19} />
@@ -250,13 +242,9 @@ function Dashboard() {
 
             <strong>Grow your business</strong>
 
-            <p>
-              Explore tools to manage your restaurant better.
-            </p>
+            <p>Explore tools to manage your restaurant better.</p>
 
-            <button
-              onClick={() => handleNavigation("Settings")}
-            >
+            <button onClick={() => handleNavigation("Settings")}>
               Explore features
               <ArrowUpRight size={15} />
             </button>
@@ -271,7 +259,6 @@ function Dashboard() {
 
       {/* Main application */}
       <main className="app-main">
-
         {/* Header */}
         <header className="topbar">
           <div className="topbar-left">
@@ -297,10 +284,7 @@ function Dashboard() {
               <kbd>⌘ K</kbd>
             </div>
 
-            <button
-              className="notification-button"
-              aria-label="Notifications"
-            >
+            <button className="notification-button" aria-label="Notifications">
               <Bell size={19} />
               <span />
             </button>
@@ -312,9 +296,7 @@ function Dashboard() {
                 onClick={() => setProfileOpen(!profileOpen)}
               >
                 <div className="profile-avatar">
-                  {(user?.name || "U")
-                    .charAt(0)
-                    .toUpperCase()}
+                  {(user?.name || "U").charAt(0).toUpperCase()}
                 </div>
 
                 <div className="profile-details">
@@ -341,7 +323,6 @@ function Dashboard() {
 
         {/* Dashboard content */}
         <div className="dashboard-content">
-
           {/* Loading state */}
           {dashboardLoading && (
             <section className="module-placeholder">
@@ -351,9 +332,7 @@ function Dashboard() {
 
               <h2>Loading your dashboard...</h2>
 
-              <p>
-                Fetching your restaurant information.
-              </p>
+              <p>Fetching your restaurant information.</p>
             </section>
           )}
 
@@ -368,10 +347,7 @@ function Dashboard() {
 
               <p>{dashboardError}</p>
 
-              <button
-                className="primary-action"
-                onClick={fetchDashboard}
-              >
+              <button className="primary-action" onClick={fetchDashboard}>
                 Retry
               </button>
             </section>
@@ -385,13 +361,10 @@ function Dashboard() {
                 {/* Page heading */}
                 <div className="page-heading">
                   <div>
-                    <p className="page-eyebrow">
-                      RESTAURANT OVERVIEW
-                    </p>
+                    <p className="page-eyebrow">RESTAURANT OVERVIEW</p>
 
                     <h1>
-                      Good day,{" "}
-                      {user?.name?.split(" ")[0] || "there"}! 👋
+                      Good day, {user?.name?.split(" ")[0] || "there"}! 👋
                     </h1>
 
                     <p className="page-subtitle">
@@ -408,9 +381,7 @@ function Dashboard() {
 
                     <button
                       className="primary-action"
-                      onClick={() =>
-                        handleNavigation("POS Billing")
-                      }
+                      onClick={() => handleNavigation("POS Billing")}
                     >
                       <Plus size={18} />
                       New Order
@@ -424,14 +395,9 @@ function Dashboard() {
                     const Icon = stat.icon;
 
                     return (
-                      <article
-                        className="stat-card"
-                        key={stat.title}
-                      >
+                      <article className="stat-card" key={stat.title}>
                         <div className="stat-card-top">
-                          <div
-                            className={`stat-icon ${stat.color}`}
-                          >
+                          <div className={`stat-icon ${stat.color}`}>
                             <Icon size={21} />
                           </div>
 
@@ -443,16 +409,12 @@ function Dashboard() {
                           </button>
                         </div>
 
-                        <p className="stat-title">
-                          {stat.title}
-                        </p>
+                        <p className="stat-title">{stat.title}</p>
 
                         <h2>{stat.value}</h2>
 
                         <div className="stat-bottom">
-                          <span className="neutral-change">
-                            Not connected
-                          </span>
+                          <span className="neutral-change">Not connected</span>
 
                           <span>{stat.description}</span>
                         </div>
@@ -463,7 +425,6 @@ function Dashboard() {
 
                 {/* Sales and order summary */}
                 <section className="dashboard-middle">
-
                   <article className="panel sales-panel">
                     <div className="panel-heading">
                       <div>
@@ -478,20 +439,17 @@ function Dashboard() {
                     </div>
 
                     <div className="sales-total">
-                      <h2>
-                        {formatCurrency(null)}
-                      </h2>
+                      <h2>{formatCurrency(null)}</h2>
 
                       <span>
-                        Sales chart will be available after billing is connected.
+                        Sales chart will be available after billing is
+                        connected.
                       </span>
                     </div>
 
                     <div className="chart-container">
                       <div className="module-placeholder">
-                        <p>
-                          No sales data available yet.
-                        </p>
+                        <p>No sales data available yet.</p>
                       </div>
                     </div>
                   </article>
@@ -503,34 +461,27 @@ function Dashboard() {
                         <p>Today's order status</p>
                       </div>
 
-                      <button
-                        className="more-button"
-                        aria-label="More options"
-                      >
+                      <button className="more-button" aria-label="More options">
                         <MoreHorizontal size={20} />
                       </button>
                     </div>
 
                     <div className="order-summary-number">
-                      <strong>
-                        {statsData?.totalOrders ?? "—"}
-                      </strong>
+                      <strong>{statsData?.totalOrders ?? "—"}</strong>
 
                       <span>Total orders today</span>
                     </div>
 
                     <div className="order-legend">
                       <p>
-                        Order status breakdown will appear after the
-                        Orders module is connected.
+                        Order status breakdown will appear after the Orders
+                        module is connected.
                       </p>
                     </div>
 
                     <button
                       className="text-link"
-                      onClick={() =>
-                        handleNavigation("Orders")
-                      }
+                      onClick={() => handleNavigation("Orders")}
                     >
                       View all orders
                       <ArrowUpRight size={15} />
@@ -540,21 +491,16 @@ function Dashboard() {
 
                 {/* Recent orders and popular items */}
                 <section className="dashboard-bottom">
-
                   <article className="panel recent-orders-panel">
                     <div className="panel-heading">
                       <div>
                         <h3>Recent Orders</h3>
-                        <p>
-                          Latest transactions from your restaurant
-                        </p>
+                        <p>Latest transactions from your restaurant</p>
                       </div>
 
                       <button
                         className="text-link"
-                        onClick={() =>
-                          handleNavigation("Orders")
-                        }
+                        onClick={() => handleNavigation("Orders")}
                       >
                         View all
                         <ArrowUpRight size={15} />
@@ -580,7 +526,7 @@ function Dashboard() {
                               colSpan="6"
                               style={{
                                 textAlign: "center",
-                                padding: "30px"
+                                padding: "30px",
                               }}
                             >
                               No orders recorded yet.
@@ -598,22 +544,17 @@ function Dashboard() {
                         <p>Best sellers this week</p>
                       </div>
 
-                      <button
-                        className="more-button"
-                        aria-label="More options"
-                      >
+                      <button className="more-button" aria-label="More options">
                         <MoreHorizontal size={20} />
                       </button>
                     </div>
 
                     <div className="popular-list">
-                      <p>
-                        No sales information available yet.
-                      </p>
+                      <p>No sales information available yet.</p>
 
                       <p>
-                        Popular dishes will appear after menu
-                        and billing modules are connected.
+                        Popular dishes will appear after menu and billing
+                        modules are connected.
                       </p>
                     </div>
                   </article>
@@ -630,23 +571,18 @@ function Dashboard() {
                   <Utensils size={30} />
                 </div>
 
-                <p className="page-eyebrow">
-                  RESTAURANT WORKSPACE
-                </p>
+                <p className="page-eyebrow">RESTAURANT WORKSPACE</p>
 
                 <h1>{activePage}</h1>
 
                 <p>
-                  The {activePage} module will be developed and
-                  connected to your restaurant database in the
-                  next development stages.
+                  The {activePage} module will be developed and connected to
+                  your restaurant database in the next development stages.
                 </p>
 
                 <button
                   className="primary-action"
-                  onClick={() =>
-                    handleNavigation("Dashboard")
-                  }
+                  onClick={() => handleNavigation("Dashboard")}
                 >
                   <LayoutDashboard size={17} />
                   Back to Dashboard

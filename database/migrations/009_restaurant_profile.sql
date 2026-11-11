@@ -1,0 +1,8 @@
+
+ALTER TABLE restaurants
+ADD COLUMN address_line1 VARCHAR(255) NULL AFTER phone,
+ADD COLUMN address_line2 VARCHAR(255) NULL AFTER address_line1,
+ADD COLUMN city VARCHAR(100) NULL AFTER address_line2,
+ADD COLUMN state VARCHAR(100) NULL AFTER city,
+ADD COLUMN postal_code VARCHAR(20) NULL AFTER state,
+ADD COLUMN website VARCHAR(255) NULL AFTER postal_code;

@@ -1,0 +1,260 @@
+
+.settings-page {
+  max-width: 1150px;
+  margin: 0 auto;
+  padding: 28px;
+  color: #183629;
+}
+
+.settings-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 28px;
+}
+
+.settings-eyebrow {
+  color: #16834c;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+}
+
+.settings-heading h1 {
+  font-size: 28px;
+  margin: 8px 0;
+  font-weight: 750;
+}
+
+.settings-heading p,
+.settings-card-heading p {
+  color: #7b8b81;
+  font-size: 14px;
+  margin: 0;
+}
+
+.settings-heading-icon,
+.settings-section-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #16834c;
+  background: #e9f8ee;
+  border-radius: 14px;
+}
+
+.settings-heading-icon {
+  width: 55px;
+  height: 55px;
+}
+
+.settings-card {
+  background: #fff;
+  border: 1px solid #e6eee8;
+  border-radius: 16px;
+  padding: 25px;
+  margin-bottom: 20px;
+  box-shadow: 0 5px 20px rgba(20, 70, 40, 0.035);
+}
+
+.settings-card-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 22px;
+  margin-bottom: 22px;
+  border-bottom: 1px solid #edf2ee;
+}
+
+.settings-section-icon {
+  width: 43px;
+  height: 43px;
+  flex-shrink: 0;
+}
+
+.settings-card-heading h2 {
+  font-size: 17px;
+  margin: 0 0 5px;
+}
+
+.settings-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+
+.settings-field.full-width {
+  grid-column: 1 / -1;
+}
+
+.settings-field label {
+  color: #425b4b;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.settings-field input {
+  width: 100%;
+  height: 45px;
+  border: 1px solid #dfe9e1;
+  border-radius: 9px;
+  background: #fbfdfb;
+  color: #193b2b;
+  padding: 0 13px;
+  font-size: 14px;
+  outline: none;
+  transition: 0.2s;
+  box-sizing: border-box;
+}
+
+.settings-field input:focus {
+  border-color: #20a45d;
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(32, 164, 93, 0.1);
+}
+
+.settings-field input::placeholder {
+  color: #a6b3aa;
+}
+
+.settings-input-icon {
+  position: relative;
+}
+
+.settings-input-icon svg {
+  position: absolute;
+  left: 12px;
+  top: 14px;
+  color: #8ba294;
+}
+
+.settings-input-icon input {
+  padding-left: 39px;
+}
+
+.settings-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin: 25px 0 40px;
+}
+
+.settings-actions button {
+  height: 44px;
+  padding: 0 20px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: 0.2s;
+}
+
+.settings-cancel-btn {
+  color: #52685a;
+  background: white;
+  border: 1px solid #dce8df;
+}
+
+.settings-cancel-btn:hover {
+  background: #f3f8f4;
+}
+
+.settings-save-btn {
+  color: white;
+  background: #16834c;
+  border: 1px solid #16834c;
+}
+
+.settings-save-btn:hover {
+  background: #10683b;
+}
+
+.settings-actions button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.settings-alert {
+  padding: 13px 16px;
+  border-radius: 9px;
+  margin-bottom: 18px;
+  font-size: 14px;
+}
+
+.settings-alert.error {
+  color: #a32c2c;
+  background: #fff0f0;
+  border: 1px solid #ffd4d4;
+}
+
+.settings-alert.success {
+  color: #12683a;
+  background: #edfaf1;
+  border: 1px solid #ccebd5;
+}
+
+.settings-loading {
+  min-height: 350px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  color: #718477;
+  gap: 14px;
+}
+
+.settings-spinner {
+  width: 36px;
+  height: 36px;
+  border: 4px solid #dff2e5;
+  border-top-color: #16834c;
+  border-radius: 50%;
+  animation: settings-spin 0.8s linear infinite;
+}
+
+@keyframes settings-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 650px) {
+  .settings-page {
+    padding: 18px 13px;
+  }
+
+  .settings-heading h1 {
+    font-size: 23px;
+  }
+
+  .settings-card {
+    padding: 18px 14px;
+  }
+
+  .settings-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-field.full-width {
+    grid-column: auto;
+  }
+
+  .settings-actions {
+    flex-direction: column-reverse;
+  }
+
+  .settings-actions button {
+    width: 100%;
+  }
+}

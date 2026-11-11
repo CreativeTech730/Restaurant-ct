@@ -7,6 +7,7 @@ import ProtectedRoute from "./routes/ProtectedRoute";
 import Login from "./pages/Auth/Login";
 import Register from "./pages/Auth/Register";
 import Dashboard from "./pages/Dashboard/Dashboard";
+import RestaurantProfile from "./pages/Settings/RestaurantProfile";
 
 import "./App.css";
 
@@ -15,10 +16,14 @@ function App() {
     <BrowserRouter>
       <AuthProvider>
         <Routes>
+          {/* Default route */}
           <Route path="/" element={<Navigate to="/login" replace />} />
+
+          {/* Authentication routes */}
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
 
+          {/* Dashboard route */}
           <Route
             path="/dashboard"
             element={
@@ -28,6 +33,17 @@ function App() {
             }
           />
 
+          {/* Restaurant Profile Settings */}
+          <Route
+            path="/settings/restaurant"
+            element={
+              <ProtectedRoute>
+                <RestaurantProfile />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Unknown routes */}
           <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       </AuthProvider>
