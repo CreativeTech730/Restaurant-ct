@@ -16,6 +16,7 @@ import BranchSettings from "./pages/Branches/BranchSettings";
 
 import Menu from "./pages/Menu/Menu";
 import Categories from "./pages/Menu/Categories";
+import POS from "./pages/POS/POS";
 
 import "./App.css";
 
@@ -24,14 +25,11 @@ function App() {
     <BrowserRouter>
       <AuthProvider>
         <Routes>
-
-          {/* Default route */}
           <Route
             path="/"
             element={<Navigate to="/login" replace />}
           />
 
-          {/* Authentication routes */}
           <Route
             path="/login"
             element={<Login />}
@@ -42,7 +40,6 @@ function App() {
             element={<Register />}
           />
 
-          {/* Dashboard */}
           <Route
             path="/dashboard"
             element={
@@ -52,7 +49,6 @@ function App() {
             }
           />
 
-          {/* Restaurant Profile Settings */}
           <Route
             path="/settings/restaurant"
             element={
@@ -62,7 +58,6 @@ function App() {
             }
           />
 
-          {/* Branch Management */}
           <Route
             path="/branches"
             element={
@@ -72,7 +67,6 @@ function App() {
             }
           />
 
-          {/* Branch Settings */}
           <Route
             path="/branch-settings"
             element={
@@ -82,7 +76,6 @@ function App() {
             }
           />
 
-          {/* Menu Management */}
           <Route
             path="/menu"
             element={
@@ -92,7 +85,6 @@ function App() {
             }
           />
 
-          {/* Category Management */}
           <Route
             path="/categories"
             element={
@@ -102,12 +94,19 @@ function App() {
             }
           />
 
-          {/* Unknown routes */}
+          <Route
+            path="/pos"
+            element={
+              <ProtectedRoute>
+                <POS />
+              </ProtectedRoute>
+            }
+          />
+
           <Route
             path="*"
             element={<Navigate to="/login" replace />}
           />
-
         </Routes>
       </AuthProvider>
     </BrowserRouter>

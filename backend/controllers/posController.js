@@ -1,0 +1,697 @@
+
+const db = require("../config/db");
+const crypto = require("crypto");
+
+// ==========================================
+// COMMON HELPERS
+// ==========================================
+
+// Convert rupees into integer paise for accurate calculations
+function toPaise(amount) {
+  return Math.round(Number(amount) * 100);
+}
+
+// Convert integer paise into rupees
+function fromPaise(amount) {
+  return (amount / 100).toFixed(2);
+}
+
+// ==========================================
+// GET POS MENU
+// GET /api/pos/menu?branchId=1
+// ==========================================
+
+exports.getPosMenu = async (req, res) => {
+  try {
+    const userId = req.user.userId;
+    const branchId = Number(req.query.branchId);
+
+    if (!Number.isSafeInteger(branchId) || branchId <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select a valid branch."
+      });
+    }
+
+    // Find active restaurant membership
+    const [memberships] = await db.execute(
+      `SELECT restaurant_id, branch_id, role
+       FROM restaurant_memberships
+       WHERE user_id = ?
+         AND status = 'active'
+       ORDER BY id ASC
+       LIMIT 1`,
+      [userId]
+    );
+
+    if (memberships.length === 0) {
+      return res.status(403).json({
+        success: false,
+        message: "Active restaurant membership not found."
+      });
+    }
+
+    const membership = memberships[0];
+
+    const allowedRoles = [
+      "owner",
+      "admin",
+      "manager",
+      "cashier"
+    ];
+
+    if (!allowedRoles.includes(membership.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have permission to access POS."
+      });
+    }
+
+    // Branch-assigned users cannot switch branches
+    if (
+      membership.branch_id !== null &&
+      Number(membership.branch_id) !== branchId
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have access to this branch."
+      });
+    }
+
+    // Verify branch belongs to the restaurant
+    const [branches] = await db.execute(
+      `SELECT id, branch_code, branch_name, city
+       FROM branches
+       WHERE id = ?
+         AND restaurant_id = ?
+         AND is_active = 1
+       LIMIT 1`,
+      [branchId, membership.restaurant_id]
+    );
+
+    if (branches.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Active branch not found in your restaurant."
+      });
+    }
+
+    // Load available menu items and branch-specific prices
+    const [items] = await db.execute(
+      `SELECT
+          mi.id,
+          mi.category_id,
+          mc.category_name,
+          mi.item_name,
+          mi.item_code,
+          mi.description,
+          mi.image_path,
+          mi.food_type,
+          COALESCE(bmi.custom_price, mi.price) AS price,
+          mi.gst_rate,
+          mi.preparation_time_minutes,
+          COALESCE(bmi.is_available, mi.is_available) AS is_available
+       FROM menu_items mi
+       LEFT JOIN menu_categories mc
+          ON mc.id = mi.category_id
+          AND mc.restaurant_id = mi.restaurant_id
+       LEFT JOIN branch_menu_items bmi
+          ON bmi.menu_item_id = mi.id
+          AND bmi.branch_id = ?
+          AND bmi.restaurant_id = mi.restaurant_id
+       WHERE mi.restaurant_id = ?
+         AND mi.is_active = 1
+         AND COALESCE(bmi.is_available, mi.is_available) = 1
+         AND (mc.id IS NULL OR mc.is_active = 1)
+       ORDER BY
+          mc.display_order ASC,
+          mi.display_order ASC,
+          mi.item_name ASC`,
+      [branchId, membership.restaurant_id]
+    );
+
+    // Load active categories
+    const [categories] = await db.execute(
+      `SELECT id, category_name, description, display_order
+       FROM menu_categories
+       WHERE restaurant_id = ?
+         AND is_active = 1
+       ORDER BY display_order ASC, category_name ASC`,
+      [membership.restaurant_id]
+    );
+
+    return res.json({
+      success: true,
+      message: "POS menu loaded successfully.",
+      branch: branches[0],
+      categories,
+      items
+    });
+
+  } catch (error) {
+    console.error("POS menu error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to load POS menu."
+    });
+  }
+};
+
+
+// ==========================================
+// CREATE POS ORDER
+// POST /api/pos/orders
+// ==========================================
+
+exports.createOrder = async (req, res) => {
+  let connection;
+  let transactionStarted = false;
+
+  try {
+    const userId = req.user.userId;
+
+    const {
+      branch_id,
+      order_type = "TAKEAWAY",
+      items,
+      discount_amount = 0,
+      customer_name,
+      customer_phone,
+      delivery_address,
+      notes,
+      payments = []
+    } = req.body;
+
+    // --------------------------------------
+    // 1. VALIDATE INPUT
+    // --------------------------------------
+
+    const branchId = Number(branch_id);
+
+    if (!Number.isSafeInteger(branchId) || branchId <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select a valid branch."
+      });
+    }
+
+    const validOrderTypes = [
+      "DINE_IN",
+      "TAKEAWAY",
+      "DELIVERY"
+    ];
+
+    if (!validOrderTypes.includes(order_type)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid order type."
+      });
+    }
+
+    if (
+      !Array.isArray(items) ||
+      items.length === 0 ||
+      items.length > 100
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Add between 1 and 100 order items."
+      });
+    }
+
+    // Validate each cart item
+    const menuItemIds = [];
+
+    for (const item of items) {
+      const itemId = Number(item.menu_item_id);
+      const quantity = Number(item.quantity);
+
+      if (
+        !Number.isSafeInteger(itemId) ||
+        itemId <= 0 ||
+        !Number.isFinite(quantity) ||
+        quantity <= 0 ||
+        quantity > 9999 ||
+        !/^\d+(\.\d{1,3})?$/.test(String(item.quantity))
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid menu item or quantity."
+        });
+      }
+
+      menuItemIds.push(itemId);
+    }
+
+    // Prevent duplicate menu item IDs in the same cart
+    if (new Set(menuItemIds).size !== menuItemIds.length) {
+      return res.status(400).json({
+        success: false,
+        message: "Each menu item should appear only once in the cart."
+      });
+    }
+
+    // Validate discount
+    const discount = Number(discount_amount);
+
+    if (
+      !Number.isFinite(discount) ||
+      discount < 0 ||
+      !/^\d+(\.\d{1,2})?$/.test(String(discount_amount))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid discount amount."
+      });
+    }
+
+    // Validate payments
+    if (!Array.isArray(payments) || payments.length > 10) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid payment details."
+      });
+    }
+
+    const validPaymentMethods = [
+      "CASH",
+      "UPI",
+      "CARD",
+      "BANK_TRANSFER",
+      "OTHER"
+    ];
+
+    for (const payment of payments) {
+      if (
+        !validPaymentMethods.includes(payment.payment_method) ||
+        !Number.isFinite(Number(payment.amount)) ||
+        Number(payment.amount) <= 0 ||
+        !/^\d+(\.\d{1,2})?$/.test(String(payment.amount))
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid payment method or amount."
+        });
+      }
+    }
+
+    // --------------------------------------
+    // 2. CHECK RESTAURANT MEMBERSHIP
+    // --------------------------------------
+
+    const [memberships] = await db.execute(
+      `SELECT restaurant_id, branch_id, role
+       FROM restaurant_memberships
+       WHERE user_id = ?
+         AND status = 'active'
+       ORDER BY id ASC
+       LIMIT 1`,
+      [userId]
+    );
+
+    if (memberships.length === 0) {
+      return res.status(403).json({
+        success: false,
+        message: "Active restaurant membership not found."
+      });
+    }
+
+    const membership = memberships[0];
+
+    const allowedRoles = [
+      "owner",
+      "admin",
+      "manager",
+      "cashier"
+    ];
+
+    if (!allowedRoles.includes(membership.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have permission to create orders."
+      });
+    }
+
+    // Restrict branch-assigned users
+    if (
+      membership.branch_id !== null &&
+      Number(membership.branch_id) !== branchId
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have access to this branch."
+      });
+    }
+
+    // Verify active branch
+    const [branches] = await db.execute(
+      `SELECT id
+       FROM branches
+       WHERE id = ?
+         AND restaurant_id = ?
+         AND is_active = 1
+       LIMIT 1`,
+      [branchId, membership.restaurant_id]
+    );
+
+    if (branches.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Active branch not found."
+      });
+    }
+
+    // --------------------------------------
+    // 3. FETCH MENU ITEMS FROM DATABASE
+    // --------------------------------------
+
+    const placeholders = menuItemIds.map(() => "?").join(",");
+
+    const [menuItems] = await db.execute(
+      `SELECT
+          mi.id,
+          mi.item_name,
+          mi.food_type,
+          mi.price,
+          mi.gst_rate,
+          COALESCE(bmi.custom_price, mi.price) AS branch_price
+       FROM menu_items mi
+       LEFT JOIN menu_categories mc
+          ON mc.id = mi.category_id
+          AND mc.restaurant_id = mi.restaurant_id
+       LEFT JOIN branch_menu_items bmi
+          ON bmi.menu_item_id = mi.id
+          AND bmi.branch_id = ?
+          AND bmi.restaurant_id = mi.restaurant_id
+       WHERE mi.restaurant_id = ?
+         AND mi.id IN (${placeholders})
+         AND mi.is_active = 1
+         AND mi.is_available = 1
+         AND COALESCE(bmi.is_available, 1) = 1
+         AND (mi.category_id IS NULL OR mc.is_active = 1)`,
+      [branchId, membership.restaurant_id, ...menuItemIds]
+    );
+
+    if (menuItems.length !== menuItemIds.length) {
+      return res.status(400).json({
+        success: false,
+        message: "One or more menu items are unavailable or invalid."
+      });
+    }
+
+    const menuMap = new Map(
+      menuItems.map((item) => [String(item.id), item])
+    );
+
+    // --------------------------------------
+    // 4. CALCULATE BILL AMOUNTS
+    // --------------------------------------
+
+    const calculatedItems = items.map((item) => {
+      const menuItem = menuMap.get(String(item.menu_item_id));
+
+      const quantity = Number(item.quantity);
+      const unitPrice = Number(menuItem.branch_price);
+      const gstRate = Number(menuItem.gst_rate);
+
+      const basePaise = toPaise(unitPrice * quantity);
+
+      return {
+        menuItem,
+        quantity,
+        unitPrice,
+        gstRate,
+        basePaise,
+        discountPaise: 0,
+        taxablePaise: 0,
+        taxPaise: 0,
+        lineTotalPaise: 0,
+        itemNotes: item.item_notes
+          ? String(item.item_notes).slice(0, 500)
+          : null
+      };
+    });
+
+    const subtotalPaise = calculatedItems.reduce(
+      (sum, item) => sum + item.basePaise,
+      0
+    );
+
+    const discountPaise = toPaise(discount);
+
+    if (discountPaise > subtotalPaise) {
+      return res.status(400).json({
+        success: false,
+        message: "Discount cannot exceed the subtotal."
+      });
+    }
+
+    // Allocate discount proportionally to each item
+    let remainingDiscount = discountPaise;
+
+    calculatedItems.forEach((item, index) => {
+      const allocatedDiscount =
+        index === calculatedItems.length - 1
+          ? remainingDiscount
+          : subtotalPaise === 0
+            ? 0
+            : Math.min(
+                remainingDiscount,
+                Math.round(
+                  (discountPaise * item.basePaise) / subtotalPaise
+                )
+              );
+
+      item.discountPaise = allocatedDiscount;
+      remainingDiscount -= allocatedDiscount;
+
+      item.taxablePaise =
+        item.basePaise - allocatedDiscount;
+
+      // GST is calculated after discount
+      item.taxPaise = Math.round(
+        (item.taxablePaise * item.gstRate) / 100
+      );
+
+      item.lineTotalPaise =
+        item.taxablePaise + item.taxPaise;
+    });
+
+    const taxPaise = calculatedItems.reduce(
+      (sum, item) => sum + item.taxPaise,
+      0
+    );
+
+    const grandTotalPaise = calculatedItems.reduce(
+      (sum, item) => sum + item.lineTotalPaise,
+      0
+    );
+
+    // Calculate payments
+    const totalPaymentPaise = payments.reduce(
+      (sum, payment) => sum + toPaise(payment.amount),
+      0
+    );
+
+    if (totalPaymentPaise > grandTotalPaise) {
+      return res.status(400).json({
+        success: false,
+        message: "Payment cannot exceed the bill total."
+      });
+    }
+
+    const paymentStatus =
+      totalPaymentPaise === 0
+        ? "UNPAID"
+        : totalPaymentPaise === grandTotalPaise
+          ? "PAID"
+          : "PARTIAL";
+
+    const balanceDuePaise =
+      grandTotalPaise - totalPaymentPaise;
+
+    // --------------------------------------
+    // 5. CREATE ORDER TRANSACTION
+    // --------------------------------------
+
+    connection = await db.getConnection();
+
+    await connection.beginTransaction();
+    transactionStarted = true;
+
+    const orderNumber =
+      `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-` +
+      crypto.randomUUID().slice(0, 8).toUpperCase();
+
+    const [orderResult] = await connection.execute(
+      `INSERT INTO orders (
+          restaurant_id,
+          branch_id,
+          created_by_user_id,
+          order_number,
+          order_type,
+          order_status,
+          payment_status,
+          customer_name,
+          customer_phone,
+          delivery_address,
+          subtotal,
+          discount_amount,
+          tax_amount,
+          rounding_adjustment,
+          grand_total,
+          amount_paid,
+          balance_due,
+          notes,
+          placed_at
+       ) VALUES (
+          ?, ?, ?, ?, ?, 'PLACED', ?, ?, ?, ?,
+          ?, ?, ?, 0.00, ?, ?, ?, ?, NOW()
+       )`,
+      [
+        membership.restaurant_id,
+        branchId,
+        userId,
+        orderNumber,
+        order_type,
+        paymentStatus,
+        customer_name || null,
+        customer_phone || null,
+        order_type === "DELIVERY"
+          ? delivery_address || null
+          : null,
+        fromPaise(subtotalPaise),
+        fromPaise(discountPaise),
+        fromPaise(taxPaise),
+        fromPaise(grandTotalPaise),
+        fromPaise(totalPaymentPaise),
+        fromPaise(balanceDuePaise),
+        notes || null
+      ]
+    );
+
+    const orderId = orderResult.insertId;
+
+    // --------------------------------------
+    // 6. SAVE ORDER ITEMS
+    // --------------------------------------
+
+    for (const item of calculatedItems) {
+      await connection.execute(
+        `INSERT INTO order_items (
+            restaurant_id,
+            branch_id,
+            order_id,
+            menu_item_id,
+            item_name,
+            food_type,
+            quantity,
+            unit_price,
+            gst_rate,
+            discount_amount,
+            taxable_amount,
+            tax_amount,
+            line_total,
+            item_notes
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          membership.restaurant_id,
+          branchId,
+          orderId,
+          item.menuItem.id,
+          item.menuItem.item_name,
+          item.menuItem.food_type,
+          item.quantity,
+          fromPaise(toPaise(item.unitPrice)),
+          item.gstRate,
+          fromPaise(item.discountPaise),
+          fromPaise(item.taxablePaise),
+          fromPaise(item.taxPaise),
+          fromPaise(item.lineTotalPaise),
+          item.itemNotes
+        ]
+      );
+    }
+
+    // --------------------------------------
+    // 7. SAVE PAYMENT RECORDS
+    // --------------------------------------
+
+    for (const payment of payments) {
+      await connection.execute(
+        `INSERT INTO order_payments (
+            restaurant_id,
+            branch_id,
+            order_id,
+            payment_method,
+            payment_status,
+            amount,
+            transaction_reference,
+            payment_notes,
+            received_by_user_id,
+            paid_at
+         ) VALUES (?, ?, ?, ?, 'SUCCESS', ?, ?, ?, ?, NOW())`,
+        [
+          membership.restaurant_id,
+          branchId,
+          orderId,
+          payment.payment_method,
+          Number(payment.amount).toFixed(2),
+          payment.transaction_reference || null,
+          payment.payment_notes || null,
+          userId
+        ]
+      );
+    }
+
+    // All database operations succeeded
+    await connection.commit();
+    transactionStarted = false;
+
+    // --------------------------------------
+    // 8. SEND SUCCESS RESPONSE
+    // --------------------------------------
+
+    return res.status(201).json({
+      success: true,
+      message: "Order created successfully.",
+      order: {
+        id: orderId,
+        order_number: orderNumber,
+        branch_id: branchId,
+        order_type,
+        order_status: "PLACED",
+        payment_status: paymentStatus,
+        subtotal: fromPaise(subtotalPaise),
+        discount_amount: fromPaise(discountPaise),
+        tax_amount: fromPaise(taxPaise),
+        grand_total: fromPaise(grandTotalPaise),
+        amount_paid: fromPaise(totalPaymentPaise),
+        balance_due: fromPaise(balanceDuePaise)
+      }
+    });
+
+  } catch (error) {
+    // Roll back incomplete order transactions
+    if (connection && transactionStarted) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error("POS rollback error:", rollbackError);
+      }
+    }
+
+    console.error("Create POS order error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to create order."
+    });
+
+  } finally {
+    if (connection) {
+      connection.release();
+    }
+  }
+};

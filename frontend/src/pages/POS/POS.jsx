@@ -1,0 +1,845 @@
+
+import { useEffect, useMemo, useState } from "react";
+import {
+  Search,
+  Plus,
+  Minus,
+  Trash2,
+  ShoppingCart,
+  Utensils,
+  RefreshCw,
+  CreditCard,
+  Banknote,
+  Smartphone,
+  Receipt,
+  CheckCircle2,
+  X,
+  Printer,
+  ArrowLeft,
+} from "lucide-react";
+
+import api from "../../services/api";
+import "./POS.css";
+
+const formatCurrency = (amount) =>
+  new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    minimumFractionDigits: 2,
+  }).format(Number(amount) || 0);
+
+const getArray = (response, key) => {
+  const value = response?.data?.[key];
+  return Array.isArray(value) ? value : [];
+};
+
+function POS() {
+  const [branches, setBranches] = useState([]);
+  const [branchId, setBranchId] = useState("1");
+  const [branch, setBranch] = useState(null);
+
+  const [categories, setCategories] = useState([]);
+  const [menuItems, setMenuItems] = useState([]);
+  const [cart, setCart] = useState([]);
+
+  const [search, setSearch] = useState("");
+  const [activeCategory, setActiveCategory] = useState("all");
+  const [foodFilter, setFoodFilter] = useState("ALL");
+
+  const [orderType, setOrderType] = useState("TAKEAWAY");
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [deliveryAddress, setDeliveryAddress] = useState("");
+
+  const [discount, setDiscount] = useState("0");
+  const [paymentMethod, setPaymentMethod] = useState("CASH");
+  const [paymentAmount, setPaymentAmount] = useState("");
+
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [completedOrder, setCompletedOrder] = useState(null);
+
+  // Load available branches
+  const loadBranches = async () => {
+    try {
+      const response = await api.get("/branches");
+      const availableBranches = getArray(response, "branches");
+
+      setBranches(availableBranches);
+
+      if (availableBranches.length > 0) {
+        const firstBranchId = String(availableBranches[0].id);
+        setBranchId(firstBranchId);
+      }
+    } catch (err) {
+      console.error("Branch loading error:", err);
+      // Branch ID 1 is the existing test branch.
+      setBranchId("1");
+    }
+  };
+
+  // Load menu for the selected branch
+  const loadMenu = async (selectedBranchId = branchId) => {
+    if (!selectedBranchId) return;
+
+    setLoading(true);
+    setError("");
+
+    try {
+      const response = await api.get(
+        `/pos/menu?branchId=${encodeURIComponent(selectedBranchId)}`
+      );
+
+      setBranch(response.data?.branch || null);
+      setCategories(getArray(response, "categories"));
+      setMenuItems(getArray(response, "items"));
+    } catch (err) {
+      console.error("POS menu loading error:", err);
+      setError(
+        err.response?.data?.message ||
+          "Unable to load the menu. Please try again."
+      );
+      setCategories([]);
+      setMenuItems([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadBranches();
+  }, []);
+
+  useEffect(() => {
+    if (branchId) {
+      loadMenu(branchId);
+      setCart([]);
+    }
+  }, [branchId]);
+
+  const filteredItems = useMemo(() => {
+    return menuItems.filter((item) => {
+      const itemName = (item.item_name || "").toLowerCase();
+      const description = (item.description || "").toLowerCase();
+      const searchText = search.toLowerCase();
+
+      const matchesSearch =
+        itemName.includes(searchText) ||
+        description.includes(searchText);
+
+      const matchesCategory =
+        activeCategory === "all" ||
+        String(item.category_id) === String(activeCategory);
+
+      const matchesFood =
+        foodFilter === "ALL" || item.food_type === foodFilter;
+
+      return matchesSearch && matchesCategory && matchesFood;
+    });
+  }, [menuItems, search, activeCategory, foodFilter]);
+
+  const addToCart = (item) => {
+    setCart((currentCart) => {
+      const existing = currentCart.find(
+        (cartItem) => cartItem.menu_item_id === item.id
+      );
+
+      if (existing) {
+        return currentCart.map((cartItem) =>
+          cartItem.menu_item_id === item.id
+            ? { ...cartItem, quantity: cartItem.quantity + 1 }
+            : cartItem
+        );
+      }
+
+      return [
+        ...currentCart,
+        {
+          menu_item_id: item.id,
+          item_name: item.item_name,
+          food_type: item.food_type,
+          price: Number(item.price),
+          gst_rate: Number(item.gst_rate || 0),
+          quantity: 1,
+        },
+      ];
+    });
+
+    setSuccess("");
+  };
+
+  const updateQuantity = (itemId, change) => {
+    setCart((currentCart) =>
+      currentCart
+        .map((item) =>
+          item.menu_item_id === itemId
+            ? {
+                ...item,
+                quantity: Math.max(0, item.quantity + change),
+              }
+            : item
+        )
+        .filter((item) => item.quantity > 0)
+    );
+  };
+
+  const removeFromCart = (itemId) => {
+    setCart((currentCart) =>
+      currentCart.filter((item) => item.menu_item_id !== itemId)
+    );
+  };
+
+  const subtotal = useMemo(
+    () =>
+      cart.reduce(
+        (total, item) => total + item.price * item.quantity,
+        0
+      ),
+    [cart]
+  );
+
+  const discountAmount = Math.min(
+    subtotal,
+    Math.max(0, Number(discount) || 0)
+  );
+
+  // Allocate discount proportionally across items before GST.
+  const taxAmount = useMemo(() => {
+    if (subtotal <= 0) return 0;
+
+    const totalPaise = Math.round(subtotal * 100);
+    const discountPaise = Math.round(discountAmount * 100);
+
+    let allocatedDiscount = 0;
+
+    return cart.reduce((totalTax, item, index) => {
+      const linePaise = Math.round(item.price * item.quantity * 100);
+
+      const lineDiscount =
+        index === cart.length - 1
+          ? discountPaise - allocatedDiscount
+          : Math.round((discountPaise * linePaise) / totalPaise);
+
+      allocatedDiscount += lineDiscount;
+
+      const taxablePaise = Math.max(0, linePaise - lineDiscount);
+
+      const itemTaxPaise = Math.round(
+        (taxablePaise * item.gst_rate) / 100
+      );
+
+      return totalTax + itemTaxPaise / 100;
+    }, 0);
+  }, [cart, subtotal, discountAmount]);
+
+  const grandTotal = Math.max(
+    0,
+    Math.round((subtotal - discountAmount + taxAmount) * 100) / 100
+  );
+
+  const itemCount = cart.reduce(
+    (total, item) => total + item.quantity,
+    0
+  );
+
+  const changePaymentMethod = (method) => {
+    setPaymentMethod(method);
+  };
+
+  const clearCart = () => {
+    setCart([]);
+    setDiscount("0");
+    setPaymentAmount("");
+    setCustomerName("");
+    setCustomerPhone("");
+    setDeliveryAddress("");
+    setSuccess("");
+    setError("");
+  };
+
+  const handleCreateOrder = async () => {
+    setError("");
+    setSuccess("");
+
+    if (!branchId) {
+      setError("Please select a branch.");
+      return;
+    }
+
+    if (cart.length === 0) {
+      setError("Please add at least one item to the cart.");
+      return;
+    }
+
+    if (orderType === "DELIVERY" && !deliveryAddress.trim()) {
+      setError("Please enter the delivery address.");
+      return;
+    }
+
+    const amountToPay = Number(paymentAmount || grandTotal);
+
+    if (!Number.isFinite(amountToPay) || amountToPay < 0) {
+      setError("Please enter a valid payment amount.");
+      return;
+    }
+
+    if (amountToPay > grandTotal + 0.001) {
+      setError("Payment amount cannot exceed the order total.");
+      return;
+    }
+
+    setSubmitting(true);
+
+    try {
+      const orderBody = {
+        branch_id: Number(branchId),
+        order_type: orderType,
+        customer_name: customerName.trim() || null,
+        customer_phone: customerPhone.trim() || null,
+        delivery_address:
+          orderType === "DELIVERY" ? deliveryAddress.trim() : null,
+        discount_amount: discountAmount,
+        items: cart.map((item) => ({
+          menu_item_id: item.menu_item_id,
+          quantity: item.quantity,
+        })),
+        payments:
+          amountToPay > 0
+            ? [
+                {
+                  payment_method: paymentMethod,
+                  amount: amountToPay,
+                },
+              ]
+            : [],
+      };
+
+      const response = await api.post("/pos/orders", orderBody);
+
+      if (!response.data?.success) {
+        throw new Error(
+          response.data?.message || "Unable to create the order."
+        );
+      }
+
+      setCompletedOrder(response.data.order || response.data);
+      setSuccess("Order created successfully.");
+      setCart([]);
+      setDiscount("0");
+      setPaymentAmount("");
+      setCustomerName("");
+      setCustomerPhone("");
+      setDeliveryAddress("");
+    } catch (err) {
+      console.error("Create order error:", err);
+
+      setError(
+        err.response?.data?.message ||
+          err.message ||
+          "Unable to create the order. Please try again."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const orderNumber =
+    completedOrder?.order?.order_number ||
+    completedOrder?.order_number ||
+    "Order created";
+
+  const printReceipt = () => {
+    window.print();
+  };
+
+  return (
+    <div className="pos-page">
+      <header className="pos-header">
+        <div className="pos-header-title">
+          <div className="pos-header-icon">
+            <ShoppingCart size={23} />
+          </div>
+
+          <div>
+            <h1>POS Billing</h1>
+            <p>Create orders and collect payments</p>
+          </div>
+        </div>
+
+        <div className="pos-header-actions">
+          <div className="pos-branch-select">
+            <label htmlFor="pos-branch">Branch</label>
+
+            {branches.length > 0 ? (
+              <select
+                id="pos-branch"
+                value={branchId}
+                onChange={(event) => setBranchId(event.target.value)}
+              >
+                {branches.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.branch_name || item.name || item.branch_code}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span>{branch?.branch_name || "Branch 1"}</span>
+            )}
+          </div>
+
+          <button
+            className="pos-refresh-button"
+            onClick={() => loadMenu(branchId)}
+            disabled={loading}
+            title="Refresh menu"
+          >
+            <RefreshCw size={17} />
+          </button>
+        </div>
+      </header>
+
+      {error && (
+        <div className="pos-alert pos-alert-error">
+          <span>{error}</span>
+          <button onClick={() => setError("")} aria-label="Dismiss error">
+            <X size={17} />
+          </button>
+        </div>
+      )}
+
+      {success && (
+        <div className="pos-alert pos-alert-success">
+          <CheckCircle2 size={18} />
+          {success}
+        </div>
+      )}
+
+      <div className="pos-layout">
+        {/* Menu section */}
+        <section className="pos-menu-section">
+          <div className="pos-menu-heading">
+            <div>
+              <h2>Choose your items</h2>
+              <p>
+                {branch?.branch_name || "Selected branch"} menu
+              </p>
+            </div>
+
+            <span className="pos-menu-count">
+              {filteredItems.length} items
+            </span>
+          </div>
+
+          <div className="pos-search">
+            <Search size={19} />
+            <input
+              type="text"
+              placeholder="Search dishes..."
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+
+            {search && (
+              <button onClick={() => setSearch("")} aria-label="Clear search">
+                <X size={17} />
+              </button>
+            )}
+          </div>
+
+          <div className="pos-filter-row">
+            <button
+              className={foodFilter === "ALL" ? "active" : ""}
+              onClick={() => setFoodFilter("ALL")}
+            >
+              All food
+            </button>
+
+            <button
+              className={foodFilter === "VEG" ? "active" : ""}
+              onClick={() => setFoodFilter("VEG")}
+            >
+              <span className="food-dot veg" />
+              Veg
+            </button>
+
+            <button
+              className={foodFilter === "NON_VEG" ? "active" : ""}
+              onClick={() => setFoodFilter("NON_VEG")}
+            >
+              <span className="food-dot nonveg" />
+              Non-veg
+            </button>
+
+            <button
+              className={foodFilter === "EGG" ? "active" : ""}
+              onClick={() => setFoodFilter("EGG")}
+            >
+              <span className="food-dot egg" />
+              Egg
+            </button>
+          </div>
+
+          <div className="pos-categories">
+            <button
+              className={activeCategory === "all" ? "active" : ""}
+              onClick={() => setActiveCategory("all")}
+            >
+              All categories
+            </button>
+
+            {categories.map((category) => (
+              <button
+                key={category.id}
+                className={
+                  String(activeCategory) === String(category.id)
+                    ? "active"
+                    : ""
+                }
+                onClick={() => setActiveCategory(String(category.id))}
+              >
+                {category.category_name || category.name}
+              </button>
+            ))}
+          </div>
+
+          {loading ? (
+            <div className="pos-empty-state">
+              <RefreshCw className="pos-loading-icon" size={30} />
+              <h3>Loading menu...</h3>
+              <p>Please wait while we fetch your menu items.</p>
+            </div>
+          ) : filteredItems.length === 0 ? (
+            <div className="pos-empty-state">
+              <Utensils size={34} />
+              <h3>No menu items found</h3>
+              <p>Try another search or category.</p>
+            </div>
+          ) : (
+            <div className="pos-items-grid">
+              {filteredItems.map((item) => {
+                const inCart = cart.find(
+                  (cartItem) => cartItem.menu_item_id === item.id
+                );
+
+                return (
+                  <article className="pos-item-card" key={item.id}>
+                    <div className="pos-item-top">
+                      <span
+                        className={`pos-food-indicator ${
+                          item.food_type === "VEG"
+                            ? "veg"
+                            : item.food_type === "EGG"
+                              ? "egg"
+                              : "nonveg"
+                        }`}
+                      >
+                        <span />
+                      </span>
+
+                      {inCart && (
+                        <span className="pos-item-added">
+                          {inCart.quantity} in cart
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="pos-item-details">
+                      <h3>{item.item_name}</h3>
+                      <p>{item.description || "Freshly prepared"}</p>
+                    </div>
+
+                    <div className="pos-item-bottom">
+                      <div>
+                        <strong>{formatCurrency(item.price)}</strong>
+                        <span>GST {Number(item.gst_rate || 0)}%</span>
+                      </div>
+
+                      <button
+                        className="pos-add-button"
+                        onClick={() => addToCart(item)}
+                        aria-label={`Add ${item.item_name}`}
+                      >
+                        <Plus size={19} />
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Cart section */}
+        <aside className="pos-cart-section">
+          <div className="pos-cart-heading">
+            <div>
+              <h2>
+                <ShoppingCart size={20} />
+                Current order
+              </h2>
+              <p>{itemCount} items in cart</p>
+            </div>
+
+            {cart.length > 0 && (
+              <button className="pos-clear-button" onClick={clearCart}>
+                Clear
+              </button>
+            )}
+          </div>
+
+          <div className="pos-order-type">
+            {["DINE_IN", "TAKEAWAY", "DELIVERY"].map((type) => (
+              <button
+                key={type}
+                className={orderType === type ? "active" : ""}
+                onClick={() => setOrderType(type)}
+              >
+                {type === "DINE_IN"
+                  ? "Dine in"
+                  : type === "TAKEAWAY"
+                    ? "Takeaway"
+                    : "Delivery"}
+              </button>
+            ))}
+          </div>
+
+          <div className="pos-customer-fields">
+            <input
+              type="text"
+              placeholder="Customer name (optional)"
+              value={customerName}
+              onChange={(event) => setCustomerName(event.target.value)}
+            />
+
+            <input
+              type="tel"
+              placeholder="Phone number (optional)"
+              value={customerPhone}
+              onChange={(event) => setCustomerPhone(event.target.value)}
+            />
+
+            {orderType === "DELIVERY" && (
+              <textarea
+                placeholder="Enter delivery address"
+                value={deliveryAddress}
+                onChange={(event) => setDeliveryAddress(event.target.value)}
+                rows={2}
+              />
+            )}
+          </div>
+
+          <div className="pos-cart-items">
+            {cart.length === 0 ? (
+              <div className="pos-cart-empty">
+                <div>
+                  <ShoppingCart size={30} />
+                </div>
+                <h3>Your cart is empty</h3>
+                <p>Select menu items to start a new order.</p>
+              </div>
+            ) : (
+              cart.map((item) => (
+                <div className="pos-cart-item" key={item.menu_item_id}>
+                  <div className="pos-cart-item-info">
+                    <strong>{item.item_name}</strong>
+                    <span>{formatCurrency(item.price)} each</span>
+                  </div>
+
+                  <div className="pos-cart-item-actions">
+                    <div className="pos-quantity-control">
+                      <button
+                        onClick={() =>
+                          updateQuantity(item.menu_item_id, -1)
+                        }
+                        aria-label="Decrease quantity"
+                      >
+                        <Minus size={13} />
+                      </button>
+
+                      <span>{item.quantity}</span>
+
+                      <button
+                        onClick={() =>
+                          updateQuantity(item.menu_item_id, 1)
+                        }
+                        aria-label="Increase quantity"
+                      >
+                        <Plus size={13} />
+                      </button>
+                    </div>
+
+                    <strong>
+                      {formatCurrency(item.price * item.quantity)}
+                    </strong>
+
+                    <button
+                      className="pos-remove-item"
+                      onClick={() => removeFromCart(item.menu_item_id)}
+                      aria-label={`Remove ${item.item_name}`}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="pos-bill-summary">
+            <div>
+              <span>Subtotal</span>
+              <strong>{formatCurrency(subtotal)}</strong>
+            </div>
+
+            <div className="pos-discount-row">
+              <label htmlFor="pos-discount">Discount (₹)</label>
+              <input
+                id="pos-discount"
+                type="number"
+                min="0"
+                max={subtotal}
+                step="0.01"
+                value={discount}
+                onChange={(event) => setDiscount(event.target.value)}
+                disabled={cart.length === 0}
+              />
+            </div>
+
+            <div>
+              <span>GST</span>
+              <strong>{formatCurrency(taxAmount)}</strong>
+            </div>
+
+            <div className="pos-grand-total">
+              <span>Grand total</span>
+              <strong>{formatCurrency(grandTotal)}</strong>
+            </div>
+          </div>
+
+          <div className="pos-payment-section">
+            <h3>Payment method</h3>
+
+            <div className="pos-payment-methods">
+              <button
+                className={paymentMethod === "CASH" ? "active" : ""}
+                onClick={() => changePaymentMethod("CASH")}
+              >
+                <Banknote size={18} />
+                Cash
+              </button>
+
+              <button
+                className={paymentMethod === "UPI" ? "active" : ""}
+                onClick={() => changePaymentMethod("UPI")}
+              >
+                <Smartphone size={18} />
+                UPI
+              </button>
+
+              <button
+                className={paymentMethod === "CARD" ? "active" : ""}
+                onClick={() => changePaymentMethod("CARD")}
+              >
+                <CreditCard size={18} />
+                Card
+              </button>
+            </div>
+
+            <label className="pos-payment-label" htmlFor="pos-payment">
+              Amount received (₹)
+            </label>
+
+            <input
+              id="pos-payment"
+              className="pos-payment-input"
+              type="number"
+              min="0"
+              max={grandTotal}
+              step="0.01"
+              placeholder={grandTotal.toFixed(2)}
+              value={paymentAmount}
+              onChange={(event) => setPaymentAmount(event.target.value)}
+            />
+
+            <p className="pos-payment-hint">
+              Leave empty to record the full amount.
+            </p>
+          </div>
+
+          <button
+            className="pos-place-order"
+            onClick={handleCreateOrder}
+            disabled={submitting || loading || cart.length === 0}
+          >
+            {submitting ? (
+              <>
+                <RefreshCw size={18} className="pos-loading-icon" />
+                Creating order...
+              </>
+            ) : (
+              <>
+                <Receipt size={19} />
+                Place order · {formatCurrency(grandTotal)}
+              </>
+            )}
+          </button>
+        </aside>
+      </div>
+
+      {/* Successful order modal */}
+      {completedOrder && (
+        <div className="pos-modal-backdrop">
+          <div className="pos-success-modal">
+            <button
+              className="pos-modal-close"
+              onClick={() => setCompletedOrder(null)}
+              aria-label="Close"
+            >
+              <X size={20} />
+            </button>
+
+            <div className="pos-success-icon">
+              <CheckCircle2 size={34} />
+            </div>
+
+            <h2>Order created!</h2>
+            <p>Your order has been saved successfully.</p>
+
+            <div className="pos-receipt-preview">
+              <span>Order number</span>
+              <strong>{orderNumber}</strong>
+
+              <span>Branch</span>
+              <strong>{branch?.branch_name || "Selected branch"}</strong>
+
+              <span>Order type</span>
+              <strong>{orderType.replace("_", " ")}</strong>
+
+              <span>Grand total</span>
+              <strong>{formatCurrency(grandTotal)}</strong>
+            </div>
+
+            <div className="pos-modal-actions">
+              <button className="pos-print-button" onClick={printReceipt}>
+                <Printer size={17} />
+                Print
+              </button>
+
+              <button
+                className="pos-done-button"
+                onClick={() => setCompletedOrder(null)}
+              >
+                <ArrowLeft size={17} />
+                Continue billing
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default POS;
