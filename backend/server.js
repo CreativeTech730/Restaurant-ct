@@ -12,6 +12,7 @@ const authRoutes = require("./routes/authRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
 const restaurantRoutes = require("./routes/restaurantRoutes");
 const branchRoutes = require("./routes/branchRoutes");
+const branchSettingsRoutes = require("./routes/branchSettingsRoutes");
 
 const app = express();
 
@@ -70,6 +71,8 @@ app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/restaurant", restaurantRoutes);
 // Branch management endpoints
 app.use("/api/branches", branchRoutes);
+// Branch settings endpoints
+app.use("/api/branch-settings", branchSettingsRoutes);
 
 // Global error handler
 app.use((error, req, res, next) => {

@@ -8,6 +8,7 @@ import Register from "./pages/Auth/Register";
 import Dashboard from "./pages/Dashboard/Dashboard";
 import RestaurantProfile from "./pages/Settings/RestaurantProfile";
 import Branches from "./pages/Branches/Branches";
+import BranchSettings from "./pages/Branches/BranchSettings";
 
 import "./App.css";
 
@@ -48,6 +49,15 @@ function App() {
             element={
               <ProtectedRoute>
                 <Branches />
+              </ProtectedRoute>
+            }
+          />
+          {/* Branch Settings */}
+          <Route
+            path="/branch-settings"
+            element={
+              <ProtectedRoute>
+                <BranchSettings />
               </ProtectedRoute>
             }
           />

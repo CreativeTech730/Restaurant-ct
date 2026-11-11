@@ -29,6 +29,7 @@ import {
   TrendingUp,
   CalendarDays,
   MoreHorizontal,
+  SlidersHorizontal,
 } from "lucide-react";
 
 const navigation = [
@@ -51,6 +52,7 @@ const navigation = [
       { name: "Customers", icon: Users },
       { name: "Staff", icon: UserRound },
       { name: "Branches", icon: Building2 },
+      { name: "Branch Settings", icon: SlidersHorizontal },
     ],
   },
   {
@@ -136,6 +138,10 @@ function Dashboard() {
     }
     if (name === "Branches") {
       navigate("/branches");
+      return;
+    }
+    if (name === "Branch Settings") {
+      navigate("/branch-settings");
       return;
     }
     setActivePage(name);
