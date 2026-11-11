@@ -1,4 +1,3 @@
-
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import { AuthProvider } from "./context/AuthContext";
@@ -8,6 +7,7 @@ import Login from "./pages/Auth/Login";
 import Register from "./pages/Auth/Register";
 import Dashboard from "./pages/Dashboard/Dashboard";
 import RestaurantProfile from "./pages/Settings/RestaurantProfile";
+import Branches from "./pages/Branches/Branches";
 
 import "./App.css";
 
@@ -39,6 +39,15 @@ function App() {
             element={
               <ProtectedRoute>
                 <RestaurantProfile />
+              </ProtectedRoute>
+            }
+          />
+          {/* Branch Management */}
+          <Route
+            path="/branches"
+            element={
+              <ProtectedRoute>
+                <Branches />
               </ProtectedRoute>
             }
           />

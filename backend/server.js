@@ -11,6 +11,7 @@ const pool = require("./config/db");
 const authRoutes = require("./routes/authRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
 const restaurantRoutes = require("./routes/restaurantRoutes");
+const branchRoutes = require("./routes/branchRoutes");
 
 const app = express();
 
@@ -67,6 +68,8 @@ app.use("/api/dashboard", dashboardRoutes);
 
 // Restaurant profile endpoints
 app.use("/api/restaurant", restaurantRoutes);
+// Branch management endpoints
+app.use("/api/branches", branchRoutes);
 
 // Global error handler
 app.use((error, req, res, next) => {

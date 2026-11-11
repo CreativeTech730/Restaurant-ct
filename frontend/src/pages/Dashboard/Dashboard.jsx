@@ -14,6 +14,7 @@ import {
   Users,
   UserRound,
   BarChart3,
+  Building2,
   Settings,
   Bell,
   Search,
@@ -49,6 +50,7 @@ const navigation = [
       { name: "Purchases", icon: ShoppingBag },
       { name: "Customers", icon: Users },
       { name: "Staff", icon: UserRound },
+      { name: "Branches", icon: Building2 },
     ],
   },
   {
@@ -130,6 +132,10 @@ function Dashboard() {
     setSidebarOpen(false);
     if (name === "Settings") {
       navigate("/settings/restaurant");
+      return;
+    }
+    if (name === "Branches") {
+      navigate("/branches");
       return;
     }
     setActivePage(name);
