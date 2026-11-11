@@ -13,7 +13,7 @@ const dashboardRoutes = require("./routes/dashboardRoutes");
 const restaurantRoutes = require("./routes/restaurantRoutes");
 const branchRoutes = require("./routes/branchRoutes");
 const branchSettingsRoutes = require("./routes/branchSettingsRoutes");
-
+const menuRoutes = require("./routes/menuRoutes");
 const app = express();
 
 app.disable("x-powered-by");
@@ -73,6 +73,8 @@ app.use("/api/restaurant", restaurantRoutes);
 app.use("/api/branches", branchRoutes);
 // Branch settings endpoints
 app.use("/api/branch-settings", branchSettingsRoutes);
+// Menu management endpoints
+app.use("/api/menu", menuRoutes);
 
 // Global error handler
 app.use((error, req, res, next) => {

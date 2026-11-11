@@ -2,7 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import { AuthProvider } from "./context/AuthContext";
 import ProtectedRoute from "./routes/ProtectedRoute";
-
+import Menu from "./pages/Menu/Menu";
 import Login from "./pages/Auth/Login";
 import Register from "./pages/Auth/Register";
 import Dashboard from "./pages/Dashboard/Dashboard";
@@ -58,6 +58,15 @@ function App() {
             element={
               <ProtectedRoute>
                 <BranchSettings />
+              </ProtectedRoute>
+            }
+          />
+          {/* Menu Management */}
+          <Route
+            path="/menu"
+            element={
+              <ProtectedRoute>
+                <Menu />
               </ProtectedRoute>
             }
           />
