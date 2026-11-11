@@ -1,14 +1,21 @@
+
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import { AuthProvider } from "./context/AuthContext";
 import ProtectedRoute from "./routes/ProtectedRoute";
-import Menu from "./pages/Menu/Menu";
+
 import Login from "./pages/Auth/Login";
 import Register from "./pages/Auth/Register";
+
 import Dashboard from "./pages/Dashboard/Dashboard";
+
 import RestaurantProfile from "./pages/Settings/RestaurantProfile";
+
 import Branches from "./pages/Branches/Branches";
 import BranchSettings from "./pages/Branches/BranchSettings";
+
+import Menu from "./pages/Menu/Menu";
+import Categories from "./pages/Menu/Categories";
 
 import "./App.css";
 
@@ -17,14 +24,25 @@ function App() {
     <BrowserRouter>
       <AuthProvider>
         <Routes>
+
           {/* Default route */}
-          <Route path="/" element={<Navigate to="/login" replace />} />
+          <Route
+            path="/"
+            element={<Navigate to="/login" replace />}
+          />
 
           {/* Authentication routes */}
-          <Route path="/login" element={<Login />} />
-          <Route path="/register" element={<Register />} />
+          <Route
+            path="/login"
+            element={<Login />}
+          />
 
-          {/* Dashboard route */}
+          <Route
+            path="/register"
+            element={<Register />}
+          />
+
+          {/* Dashboard */}
           <Route
             path="/dashboard"
             element={
@@ -43,6 +61,7 @@ function App() {
               </ProtectedRoute>
             }
           />
+
           {/* Branch Management */}
           <Route
             path="/branches"
@@ -52,6 +71,7 @@ function App() {
               </ProtectedRoute>
             }
           />
+
           {/* Branch Settings */}
           <Route
             path="/branch-settings"
@@ -61,6 +81,7 @@ function App() {
               </ProtectedRoute>
             }
           />
+
           {/* Menu Management */}
           <Route
             path="/menu"
@@ -71,8 +92,22 @@ function App() {
             }
           />
 
+          {/* Category Management */}
+          <Route
+            path="/categories"
+            element={
+              <ProtectedRoute>
+                <Categories />
+              </ProtectedRoute>
+            }
+          />
+
           {/* Unknown routes */}
-          <Route path="*" element={<Navigate to="/login" replace />} />
+          <Route
+            path="*"
+            element={<Navigate to="/login" replace />}
+          />
+
         </Routes>
       </AuthProvider>
     </BrowserRouter>
