@@ -21,6 +21,7 @@ const inventoryRoutes = require("./routes/inventoryRoutes");
 const supplierRoutes = require("./routes/supplierRoutes");
 const customerRoutes = require("./routes/customerRoutes");
 const purchaseRoutes = require("./routes/purchaseRoutes");
+const staffRoutes = require("./routes/staffRoutes");
 const app = express();
 
 app.disable("x-powered-by");
@@ -94,6 +95,8 @@ app.use("/api/inventory", inventoryRoutes);
 app.use("/api/suppliers", supplierRoutes);
 // Customer management endpoints
 app.use("/api/customers", customerRoutes);
+// Staff management endpoints
+app.use("/api/staff", staffRoutes);
 // Purchase management endpoints
 app.use("/api/purchases", purchaseRoutes);
 
