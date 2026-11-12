@@ -19,6 +19,7 @@ const ordersRoutes = require("./routes/ordersRoutes");
 const tablesRoutes = require("./routes/tablesRoutes");
 const inventoryRoutes = require("./routes/inventoryRoutes");
 const supplierRoutes = require("./routes/supplierRoutes");
+const customerRoutes = require("./routes/customerRoutes");
 const purchaseRoutes = require("./routes/purchaseRoutes");
 const app = express();
 
@@ -91,6 +92,8 @@ app.use("/api/tables", tablesRoutes);
 app.use("/api/inventory", inventoryRoutes);
 // Supplier management endpoints
 app.use("/api/suppliers", supplierRoutes);
+// Customer management endpoints
+app.use("/api/customers", customerRoutes);
 // Purchase management endpoints
 app.use("/api/purchases", purchaseRoutes);
 

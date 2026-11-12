@@ -5,6 +5,7 @@ import api from "../../services/api";
 import Inventory from "../Inventory/Inventory";
 import Purchases from "../Purchases/Purchases";
 import Suppliers from "../Suppliers/Suppliers";
+import Customers from "../Customers/Customers";
 
 import {
   LayoutDashboard,
@@ -638,6 +639,8 @@ function Dashboard() {
               <Purchases />
             ) : activePage === "Suppliers" ? (
               <Suppliers />
+            ) : activePage === "Customers" ? (
+              <Customers />
             ) : (
               <section className="module-placeholder">
                 <div className="placeholder-icon">
