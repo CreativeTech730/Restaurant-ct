@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { useNavigate } from "react-router-dom";
 import api from "../../services/api";
+import Inventory from "../Inventory/Inventory";
 
 import {
   LayoutDashboard,
@@ -626,7 +627,10 @@ function Dashboard() {
           {/* Other modules */}
           {!dashboardLoading &&
             !dashboardError &&
-            activePage !== "Dashboard" && (
+            activePage !== "Dashboard" &&
+            (activePage === "Inventory" ? (
+              <Inventory />
+            ) : (
               <section className="module-placeholder">
                 <div className="placeholder-icon">
                   <Utensils size={30} />
@@ -649,7 +653,7 @@ function Dashboard() {
                   Back to Dashboard
                 </button>
               </section>
-            )}
+            ))}
         </div>
       </main>
     </div>
