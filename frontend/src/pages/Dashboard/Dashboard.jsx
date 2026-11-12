@@ -48,7 +48,7 @@ const navigation = [
     items: [
       { name: "Menu Management", icon: ChefHat },
       { name: "Category Management", icon: Tags },
-      { name: "Kitchen Display", icon: ClipboardList },
+      { name: "Kitchen Display", icon: ChefHat },
       { name: "Inventory", icon: Package },
       { name: "Purchases", icon: ShoppingBag },
       { name: "Customers", icon: Users },
@@ -179,6 +179,11 @@ function Dashboard() {
     // Order Management
     if (name === "Orders") {
       navigate("/orders");
+      return;
+    }
+    // Kitchen Display
+    if (name === "Kitchen Display") {
+      navigate("/kitchen");
       return;
     }
 
