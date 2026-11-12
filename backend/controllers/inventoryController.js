@@ -575,6 +575,279 @@ exports.createItem = async (req, res) => {
 
 // ==========================================
 // ADD STOCK TO A BRANCH
+
+// ==========================================
+// UPDATE INVENTORY ITEM
+// PUT /api/inventory/items/:id
+// ==========================================
+
+exports.updateItem = async (req, res) => {
+  try {
+    const membership = await getMembership(req.user.userId);
+
+    if (!membership) {
+      return res.status(403).json({
+        success: false,
+        message: "Active restaurant membership not found.",
+      });
+    }
+
+    if (!adminRoles.includes(membership.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have permission to update inventory items.",
+      });
+    }
+
+    const itemId = Number(req.params.id);
+
+    if (!Number.isSafeInteger(itemId) || itemId <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid inventory item ID.",
+      });
+    }
+
+    const {
+      category_id,
+      item_name,
+      item_code,
+      description,
+      unit,
+      minimum_stock,
+      purchase_price,
+    } = req.body;
+
+    if (
+      typeof item_name !== "string" ||
+      !item_name.trim() ||
+      item_name.trim().length > 150
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid item name is required.",
+      });
+    }
+
+    if (
+      typeof unit !== "string" ||
+      !unit.trim() ||
+      unit.trim().length > 30
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid measurement unit is required.",
+      });
+    }
+
+    const categoryId =
+      category_id === undefined || category_id === null || category_id === ""
+        ? null
+        : Number(category_id);
+
+    if (
+      categoryId !== null &&
+      (!Number.isSafeInteger(categoryId) || categoryId <= 0)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid category ID.",
+      });
+    }
+
+    const minimumStock = Number(minimum_stock ?? 0);
+    const purchasePrice = Number(purchase_price ?? 0);
+
+    if (
+      !Number.isFinite(minimumStock) ||
+      minimumStock < 0 ||
+      !Number.isFinite(purchasePrice) ||
+      purchasePrice < 0
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Minimum stock and purchase price must be non-negative.",
+      });
+    }
+
+    if (
+      item_code !== undefined &&
+      item_code !== null &&
+      (typeof item_code !== "string" || item_code.trim().length > 50)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Item code cannot exceed 50 characters.",
+      });
+    }
+
+    if (
+      description !== undefined &&
+      description !== null &&
+      typeof description !== "string"
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Description must be text.",
+      });
+    }
+
+    const [existingItem] = await db.execute(
+      `SELECT id
+       FROM inventory_items
+       WHERE id = ?
+         AND restaurant_id = ?
+         AND is_active = 1`,
+      [itemId, membership.restaurant_id],
+    );
+
+    if (existingItem.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Active inventory item not found.",
+      });
+    }
+
+    if (categoryId !== null) {
+      const [categories] = await db.execute(
+        `SELECT id
+         FROM inventory_categories
+         WHERE id = ?
+           AND restaurant_id = ?
+           AND is_active = 1`,
+        [categoryId, membership.restaurant_id],
+      );
+
+      if (categories.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Selected category was not found or is inactive.",
+        });
+      }
+    }
+
+    const normalizedCode = item_code?.trim() || null;
+
+    if (normalizedCode) {
+      const [duplicate] = await db.execute(
+        `SELECT id
+         FROM inventory_items
+         WHERE restaurant_id = ?
+           AND item_code = ?
+           AND id <> ?
+         LIMIT 1`,
+        [membership.restaurant_id, normalizedCode, itemId],
+      );
+
+      if (duplicate.length > 0) {
+        return res.status(409).json({
+          success: false,
+          message: "Another inventory item already uses this code.",
+        });
+      }
+    }
+
+    await db.execute(
+      `UPDATE inventory_items
+       SET category_id = ?,
+           item_name = ?,
+           item_code = ?,
+           description = ?,
+           unit = ?,
+           minimum_stock = ?,
+           purchase_price = ?
+       WHERE id = ?
+         AND restaurant_id = ?`,
+      [
+        categoryId,
+        item_name.trim(),
+        normalizedCode,
+        description?.trim() || null,
+        unit.trim(),
+        minimumStock,
+        purchasePrice,
+        itemId,
+        membership.restaurant_id,
+      ],
+    );
+
+    return res.json({
+      success: true,
+      message: "Inventory item updated successfully.",
+    });
+  } catch (error) {
+    console.error("Update inventory item error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to update inventory item.",
+    });
+  }
+};
+
+
+// ==========================================
+// DEACTIVATE INVENTORY ITEM
+// DELETE /api/inventory/items/:id
+// ==========================================
+
+exports.deleteItem = async (req, res) => {
+  try {
+    const membership = await getMembership(req.user.userId);
+
+    if (!membership) {
+      return res.status(403).json({
+        success: false,
+        message: "Active restaurant membership not found.",
+      });
+    }
+
+    if (!adminRoles.includes(membership.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have permission to deactivate inventory items.",
+      });
+    }
+
+    const itemId = Number(req.params.id);
+
+    if (!Number.isSafeInteger(itemId) || itemId <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid inventory item ID.",
+      });
+    }
+
+    const [result] = await db.execute(
+      `UPDATE inventory_items
+       SET is_active = 0
+       WHERE id = ?
+         AND restaurant_id = ?
+         AND is_active = 1`,
+      [itemId, membership.restaurant_id],
+    );
+
+    if (result.affectedRows === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Active inventory item not found.",
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: "Inventory item deactivated successfully.",
+    });
+  } catch (error) {
+    console.error("Deactivate inventory item error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to deactivate inventory item.",
+    });
+  }
+};
+
 // POST /api/inventory/stock
 // ==========================================
 
@@ -850,6 +1123,285 @@ exports.addStock = async (req, res) => {
 
 // ==========================================
 // GET BRANCH-WISE INVENTORY STOCK
+
+// ==========================================
+// UPDATE BRANCH STOCK
+// PUT /api/inventory/stock/:id
+// ==========================================
+
+exports.updateBranchStock = async (req, res) => {
+  let connection;
+  let transactionStarted = false;
+
+  try {
+    const membership = await getMembership(req.user.userId);
+
+    if (!membership) {
+      return res.status(403).json({
+        success: false,
+        message: "Active restaurant membership not found.",
+      });
+    }
+
+    if (!adminRoles.includes(membership.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have permission to update stock.",
+      });
+    }
+
+    const stockId = Number(req.params.id);
+    const desiredQuantity = Number(req.body.current_quantity);
+    const reorderLevel = Number(req.body.reorder_level);
+    const maximumStock =
+      req.body.maximum_stock === "" ||
+      req.body.maximum_stock === null ||
+      req.body.maximum_stock === undefined
+        ? null
+        : Number(req.body.maximum_stock);
+
+    if (!Number.isSafeInteger(stockId) || stockId <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid stock record ID.",
+      });
+    }
+
+    if (
+      !Number.isFinite(desiredQuantity) ||
+      desiredQuantity < 0 ||
+      !Number.isFinite(reorderLevel) ||
+      reorderLevel < 0 ||
+      (maximumStock !== null &&
+        (!Number.isFinite(maximumStock) || maximumStock < reorderLevel))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Enter valid stock, reorder and maximum quantities.",
+      });
+    }
+
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    transactionStarted = true;
+
+    const [rows] = await connection.execute(
+      `SELECT
+          bi.id,
+          bi.restaurant_id,
+          bi.branch_id,
+          bi.inventory_item_id,
+          bi.current_quantity,
+          bi.average_cost,
+          bi.reorder_level,
+          bi.maximum_stock
+       FROM branch_inventory bi
+       WHERE bi.id = ?
+         AND bi.restaurant_id = ?
+         AND bi.is_active = 1
+       FOR UPDATE`,
+      [stockId, membership.restaurant_id],
+    );
+
+    if (rows.length === 0) {
+      await connection.rollback();
+      transactionStarted = false;
+
+      return res.status(404).json({
+        success: false,
+        message: "Active branch stock record not found.",
+      });
+    }
+
+    const stock = rows[0];
+
+    if (
+      membership.branch_id !== null &&
+      membership.branch_id !== undefined &&
+      Number(membership.branch_id) !== Number(stock.branch_id)
+    ) {
+      await connection.rollback();
+      transactionStarted = false;
+
+      return res.status(403).json({
+        success: false,
+        message: "You cannot update stock for this branch.",
+      });
+    }
+
+    const before = Number(stock.current_quantity);
+    const difference = Number((desiredQuantity - before).toFixed(3));
+
+    await connection.execute(
+      `UPDATE branch_inventory
+       SET current_quantity = ?,
+           reorder_level = ?,
+           maximum_stock = ?
+       WHERE id = ?
+         AND restaurant_id = ?`,
+      [
+        desiredQuantity,
+        reorderLevel,
+        maximumStock,
+        stockId,
+        membership.restaurant_id,
+      ],
+    );
+
+    // Record quantity changes as adjustment transactions.
+    if (difference !== 0) {
+      const transactionType =
+        difference > 0 ? "ADJUSTMENT_IN" : "ADJUSTMENT_OUT";
+
+      const [result] = await connection.execute(
+        `INSERT INTO stock_transactions (
+            restaurant_id,
+            branch_id,
+            inventory_item_id,
+            transaction_type,
+            quantity,
+            quantity_before,
+            quantity_after,
+            unit_cost,
+            notes,
+            created_by_user_id
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          membership.restaurant_id,
+          stock.branch_id,
+          stock.inventory_item_id,
+          transactionType,
+          Math.abs(difference),
+          before,
+          desiredQuantity,
+          Number(stock.average_cost),
+          "Stock quantity changed through stock edit.",
+          req.user.userId,
+        ],
+      );
+
+      await connection.commit();
+      transactionStarted = false;
+
+      return res.json({
+        success: true,
+        message: "Branch stock updated and adjustment recorded.",
+        transaction_id: result.insertId,
+        quantity_before: before,
+        quantity_after: desiredQuantity,
+      });
+    }
+
+    await connection.commit();
+    transactionStarted = false;
+
+    return res.json({
+      success: true,
+      message: "Stock settings updated successfully.",
+      quantity_before: before,
+      quantity_after: desiredQuantity,
+    });
+  } catch (error) {
+    if (connection && transactionStarted) {
+      await connection.rollback();
+    }
+
+    console.error("Update branch stock error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to update branch stock.",
+    });
+  } finally {
+    if (connection) {
+      connection.release();
+    }
+  }
+};
+
+
+// ==========================================
+// DEACTIVATE BRANCH STOCK
+// DELETE /api/inventory/stock/:id
+// ==========================================
+
+exports.deleteBranchStock = async (req, res) => {
+  try {
+    const membership = await getMembership(req.user.userId);
+
+    if (!membership) {
+      return res.status(403).json({
+        success: false,
+        message: "Active restaurant membership not found.",
+      });
+    }
+
+    if (!adminRoles.includes(membership.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have permission to delete stock records.",
+      });
+    }
+
+    const stockId = Number(req.params.id);
+
+    if (!Number.isSafeInteger(stockId) || stockId <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid stock record ID.",
+      });
+    }
+
+    const [rows] = await db.execute(
+      `SELECT id, branch_id
+       FROM branch_inventory
+       WHERE id = ?
+         AND restaurant_id = ?
+         AND is_active = 1`,
+      [stockId, membership.restaurant_id],
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Active branch stock record not found.",
+      });
+    }
+
+    if (
+      membership.branch_id !== null &&
+      membership.branch_id !== undefined &&
+      Number(membership.branch_id) !== Number(rows[0].branch_id)
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "You cannot delete stock for this branch.",
+      });
+    }
+
+    await db.execute(
+      `UPDATE branch_inventory
+       SET is_active = 0
+       WHERE id = ?
+         AND restaurant_id = ?`,
+      [stockId, membership.restaurant_id],
+    );
+
+    return res.json({
+      success: true,
+      message: "Branch stock record deactivated. Transaction history is preserved.",
+    });
+  } catch (error) {
+    console.error("Delete branch stock error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to deactivate branch stock.",
+    });
+  }
+};
+
 // GET /api/inventory/stock?branchId=1
 // ==========================================
 
