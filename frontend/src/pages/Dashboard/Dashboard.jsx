@@ -1,13 +1,16 @@
+
 import { useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { useNavigate } from "react-router-dom";
 import api from "../../services/api";
+
 import Inventory from "../Inventory/Inventory";
 import Purchases from "../Purchases/Purchases";
 import Suppliers from "../Suppliers/Suppliers";
 import Customers from "../Customers/Customers";
 import Staff from "../Staff/Staff";
 import Reports from "../Reports/Reports";
+
 import {
   LayoutDashboard,
   ShoppingCart,
@@ -38,6 +41,19 @@ import {
   SlidersHorizontal,
   Tags,
 } from "lucide-react";
+
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  PieChart,
+  Pie,
+  Cell,
+} from "recharts";
 
 const navigation = [
   {
@@ -73,6 +89,16 @@ const navigation = [
   },
 ];
 
+const statusColors = {
+  COMPLETED: "#16a34a",
+  PLACED: "#3b82f6",
+  PREPARING: "#f59e0b",
+  READY: "#8b5cf6",
+  CANCELLED: "#ef4444",
+  DRAFT: "#94a3b8",
+  DEFAULT: "#64748b",
+};
+
 function Dashboard() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -85,7 +111,7 @@ function Dashboard() {
   const [dashboardLoading, setDashboardLoading] = useState(true);
   const [dashboardError, setDashboardError] = useState("");
 
-  // Load restaurant information from the backend
+  // Load dashboard information
   const fetchDashboard = async () => {
     try {
       setDashboardLoading(true);
@@ -99,7 +125,7 @@ function Dashboard() {
 
       setDashboardError(
         error.response?.data?.message ||
-          "Unable to load your restaurant dashboard.",
+          "Unable to load your restaurant dashboard."
       );
     } finally {
       setDashboardLoading(false);
@@ -113,10 +139,16 @@ function Dashboard() {
   const restaurant = dashboardData?.restaurant;
   const statsData = dashboardData?.stats;
 
+  const dailySales = dashboardData?.dailySales || [];
+  const orderStatus = dashboardData?.orderStatus || [];
+  const recentOrders = dashboardData?.recentOrders || [];
+  const popularItems = dashboardData?.popularItems || [];
+
   const restaurantName = restaurant?.name || "My Restaurant";
   const restaurantRole = restaurant?.role || "Owner";
+  const timezone = restaurant?.timezone || "Asia/Kolkata";
 
-  // Format currency using the restaurant's configured currency
+  // Format currency
   const formatCurrency = (amount) => {
     if (amount === null || amount === undefined) {
       return "—";
@@ -129,6 +161,64 @@ function Dashboard() {
     }).format(Number(amount));
   };
 
+  // Format date according to restaurant timezone
+  const formatDashboardDate = (date) => {
+    if (!date) return "—";
+
+    const parsedDate = new Date(date);
+
+    if (Number.isNaN(parsedDate.getTime())) {
+      return "—";
+    }
+
+    return parsedDate.toLocaleDateString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      timeZone: timezone,
+    });
+  };
+
+  // Format time according to restaurant timezone
+  const formatDashboardTime = (date) => {
+    if (!date) return "—";
+
+    const parsedDate = new Date(date);
+
+    if (Number.isNaN(parsedDate.getTime())) {
+      return "—";
+    }
+
+    return parsedDate.toLocaleTimeString("en-IN", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: timezone,
+    });
+  };
+
+  // Prepare weekly sales chart data
+  const salesChartData = dailySales.map((item) => ({
+    ...item,
+    day: new Date(item.date).toLocaleDateString("en-IN", {
+      weekday: "short",
+      day: "numeric",
+      timeZone: timezone,
+    }),
+    totalSales: Number(item.totalSales || 0),
+  }));
+
+  const weeklySalesTotal = dailySales.reduce(
+    (total, item) => total + Number(item.totalSales || 0),
+    0
+  );
+
+  // Prepare order status chart data
+  const orderChartData = orderStatus.map((item) => ({
+    name: item.status.replaceAll("_", " "),
+    value: Number(item.total || 0),
+    color: statusColors[item.status] || statusColors.DEFAULT,
+  }));
+
+  // Logout
   const handleLogout = async () => {
     try {
       await logout();
@@ -142,73 +232,65 @@ function Dashboard() {
   const handleNavigation = (name) => {
     setSidebarOpen(false);
 
-    // Dashboard
     if (name === "Dashboard") {
       setActivePage("Dashboard");
       return;
     }
 
-    // POS Billing
     if (name === "POS Billing") {
       navigate("/pos");
       return;
     }
 
-    // Restaurant Settings
     if (name === "Settings") {
       navigate("/settings/restaurant");
       return;
     }
 
-    // Branch Management
     if (name === "Branches") {
       navigate("/branches");
       return;
     }
 
-    // Branch Settings
     if (name === "Branch Settings") {
       navigate("/branch-settings");
       return;
     }
 
-    // Menu Management
     if (name === "Menu Management") {
       navigate("/menu");
       return;
     }
 
-    // Category Management
     if (name === "Category Management") {
       navigate("/categories");
       return;
     }
-    // Order Management
+
     if (name === "Orders") {
       navigate("/orders");
       return;
     }
-    // Kitchen Display
+
     if (name === "Kitchen Display") {
       navigate("/kitchen");
       return;
     }
-    // Table Management
+
     if (name === "Tables") {
       navigate("/tables");
       return;
     }
 
-    // Other modules
     setActivePage(name);
   };
 
-  // Real statistics supplied by the backend
+  // Dashboard statistics
   const stats = [
     {
       title: "Today's Revenue",
       value: formatCurrency(statsData?.todaySales),
-      description: "Today's actual sales",
+      description: "Completed sales today",
       icon: IndianRupee,
       color: "green",
     },
@@ -222,7 +304,7 @@ function Dashboard() {
     {
       title: "Total Customers",
       value: statsData?.totalCustomers ?? "—",
-      description: "Registered customers",
+      description: "Active registered customers",
       icon: Users,
       color: "purple",
     },
@@ -237,6 +319,7 @@ function Dashboard() {
 
   return (
     <div className="app-shell">
+
       {/* Mobile sidebar overlay */}
       {sidebarOpen && (
         <button
@@ -248,6 +331,7 @@ function Dashboard() {
 
       {/* Sidebar */}
       <aside className={`app-sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
+
         <div className="sidebar-brand">
           <div className="brand-symbol">
             <Utensils size={22} />
@@ -267,7 +351,7 @@ function Dashboard() {
           </button>
         </div>
 
-        {/* Restaurant information from MySQL */}
+        {/* Restaurant information */}
         <div className="sidebar-restaurant">
           <div className="restaurant-avatar">
             <Utensils size={19} />
@@ -290,7 +374,9 @@ function Dashboard() {
               {group.items.map(({ name, icon: Icon }) => (
                 <button
                   key={name}
-                  className={`nav-item ${activePage === name ? "active" : ""}`}
+                  className={`nav-item ${
+                    activePage === name ? "active" : ""
+                  }`}
                   onClick={() => handleNavigation(name)}
                 >
                   <Icon size={19} />
@@ -310,7 +396,9 @@ function Dashboard() {
 
             <strong>Grow your business</strong>
 
-            <p>Explore tools to manage your restaurant better.</p>
+            <p>
+              Explore tools to manage your restaurant better.
+            </p>
 
             <button onClick={() => handleNavigation("Settings")}>
               Explore features
@@ -327,6 +415,7 @@ function Dashboard() {
 
       {/* Main application */}
       <main className="app-main">
+
         {/* Header */}
         <header className="topbar">
           <div className="topbar-left">
@@ -346,13 +435,17 @@ function Dashboard() {
           </div>
 
           <div className="topbar-right">
+
             <div className="header-search">
               <Search size={17} />
               <input placeholder="Search anything..." />
               <kbd>⌘ K</kbd>
             </div>
 
-            <button className="notification-button" aria-label="Notifications">
+            <button
+              className="notification-button"
+              aria-label="Notifications"
+            >
               <Bell size={19} />
               <span />
             </button>
@@ -391,6 +484,7 @@ function Dashboard() {
 
         {/* Dashboard content */}
         <div className="dashboard-content">
+
           {/* Loading state */}
           {dashboardLoading && (
             <section className="module-placeholder">
@@ -399,7 +493,6 @@ function Dashboard() {
               </div>
 
               <h2>Loading your dashboard...</h2>
-
               <p>Fetching your restaurant information.</p>
             </section>
           )}
@@ -412,10 +505,12 @@ function Dashboard() {
               </div>
 
               <h2>Dashboard could not load</h2>
-
               <p>{dashboardError}</p>
 
-              <button className="primary-action" onClick={fetchDashboard}>
+              <button
+                className="primary-action"
+                onClick={fetchDashboard}
+              >
                 Retry
               </button>
             </section>
@@ -426,13 +521,17 @@ function Dashboard() {
             !dashboardError &&
             activePage === "Dashboard" && (
               <>
+
                 {/* Page heading */}
                 <div className="page-heading">
                   <div>
-                    <p className="page-eyebrow">RESTAURANT OVERVIEW</p>
+                    <p className="page-eyebrow">
+                      RESTAURANT OVERVIEW
+                    </p>
 
                     <h1>
-                      Good day, {user?.name?.split(" ")[0] || "there"}! 👋
+                      Good day,{" "}
+                      {user?.name?.split(" ")[0] || "there"}! 👋
                     </h1>
 
                     <p className="page-subtitle">
@@ -457,7 +556,7 @@ function Dashboard() {
                   </div>
                 </div>
 
-                {/* Statistics */}
+                {/* Statistics cards */}
                 <section className="stats-grid">
                   {stats.map((stat) => {
                     const Icon = stat.icon;
@@ -482,7 +581,9 @@ function Dashboard() {
                         <h2>{stat.value}</h2>
 
                         <div className="stat-bottom">
-                          <span className="neutral-change">Not connected</span>
+                          <span className="neutral-change">
+                            Live data
+                          </span>
 
                           <span>{stat.description}</span>
                         </div>
@@ -493,6 +594,8 @@ function Dashboard() {
 
                 {/* Sales and order summary */}
                 <section className="dashboard-middle">
+
+                  {/* Sales overview */}
                   <article className="panel sales-panel">
                     <div className="panel-heading">
                       <div>
@@ -500,28 +603,106 @@ function Dashboard() {
                         <p>Revenue performance this week</p>
                       </div>
 
-                      <button className="date-filter">
+                      <span className="date-filter">
                         This week
-                        <ChevronDown size={15} />
-                      </button>
+                      </span>
                     </div>
 
                     <div className="sales-total">
-                      <h2>{formatCurrency(null)}</h2>
+                      <h2>{formatCurrency(weeklySalesTotal)}</h2>
 
                       <span>
-                        Sales chart will be available after billing is
-                        connected.
+                        Total completed sales this week
                       </span>
                     </div>
 
                     <div className="chart-container">
-                      <div className="module-placeholder">
-                        <p>No sales data available yet.</p>
-                      </div>
+                      {salesChartData.length > 0 ? (
+                        <ResponsiveContainer width="100%" height={250}>
+                          <AreaChart
+                            data={salesChartData}
+                            margin={{
+                              top: 10,
+                              right: 15,
+                              left: 5,
+                              bottom: 5,
+                            }}
+                          >
+                            <defs>
+                              <linearGradient
+                                id="salesGradient"
+                                x1="0"
+                                y1="0"
+                                x2="0"
+                                y2="1"
+                              >
+                                <stop
+                                  offset="0%"
+                                  stopColor="#15945b"
+                                  stopOpacity={0.28}
+                                />
+                                <stop
+                                  offset="95%"
+                                  stopColor="#15945b"
+                                  stopOpacity={0.02}
+                                />
+                              </linearGradient>
+                            </defs>
+
+                            <CartesianGrid
+                              strokeDasharray="3 3"
+                              vertical={false}
+                              stroke="#e8eee9"
+                            />
+
+                            <XAxis
+                              dataKey="day"
+                              axisLine={false}
+                              tickLine={false}
+                              tick={{ fill: "#829087", fontSize: 12 }}
+                            />
+
+                            <YAxis
+                              axisLine={false}
+                              tickLine={false}
+                              tick={{ fill: "#829087", fontSize: 11 }}
+                              tickFormatter={(value) =>
+                                `₹${value}`
+                              }
+                            />
+
+                            <Tooltip
+                              formatter={(value) => [
+                                formatCurrency(value),
+                                "Sales",
+                              ]}
+                              contentStyle={{
+                                borderRadius: "10px",
+                                border: "1px solid #e5ece7",
+                              }}
+                            />
+
+                            <Area
+                              type="monotone"
+                              dataKey="totalSales"
+                              stroke="#15945b"
+                              strokeWidth={3}
+                              fill="url(#salesGradient)"
+                              activeDot={{ r: 6 }}
+                            />
+                          </AreaChart>
+                        </ResponsiveContainer>
+                      ) : (
+                        <div className="module-placeholder">
+                          <p>
+                            No completed sales available for this week.
+                          </p>
+                        </div>
+                      )}
                     </div>
                   </article>
 
+                  {/* Order summary */}
                   <article className="panel order-summary-panel">
                     <div className="panel-heading">
                       <div>
@@ -529,23 +710,98 @@ function Dashboard() {
                         <p>Today's order status</p>
                       </div>
 
-                      <button className="more-button" aria-label="More options">
+                      <button
+                        className="more-button"
+                        aria-label="More options"
+                      >
                         <MoreHorizontal size={20} />
                       </button>
                     </div>
 
                     <div className="order-summary-number">
-                      <strong>{statsData?.totalOrders ?? "—"}</strong>
+                      <strong>
+                        {statsData?.totalOrders ?? 0}
+                      </strong>
 
                       <span>Total orders today</span>
                     </div>
 
-                    <div className="order-legend">
-                      <p>
-                        Order status breakdown will appear after the Orders
-                        module is connected.
-                      </p>
-                    </div>
+                    {orderChartData.length > 0 ? (
+                      <>
+                        <div
+                          style={{
+                            width: "100%",
+                            height: 190,
+                            marginTop: 10,
+                          }}
+                        >
+                          <ResponsiveContainer width="100%" height="100%">
+                            <PieChart>
+                              <Pie
+                                data={orderChartData}
+                                dataKey="value"
+                                nameKey="name"
+                                cx="50%"
+                                cy="50%"
+                                innerRadius={48}
+                                outerRadius={75}
+                                paddingAngle={3}
+                              >
+                                {orderChartData.map((entry, index) => (
+                                  <Cell
+                                    key={`status-${index}`}
+                                    fill={entry.color}
+                                  />
+                                ))}
+                              </Pie>
+
+                              <Tooltip />
+                            </PieChart>
+                          </ResponsiveContainer>
+                        </div>
+
+                        <div className="order-legend">
+                          {orderChartData.map((item) => (
+                            <div
+                              key={item.name}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 10,
+                                marginBottom: 9,
+                                fontSize: 13,
+                              }}
+                            >
+                              <span
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 8,
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    width: 9,
+                                    height: 9,
+                                    borderRadius: "50%",
+                                    background: item.color,
+                                  }}
+                                />
+
+                                {item.name}
+                              </span>
+
+                              <strong>{item.value}</strong>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="module-placeholder">
+                        <p>No orders recorded today.</p>
+                      </div>
+                    )}
 
                     <button
                       className="text-link"
@@ -559,11 +815,15 @@ function Dashboard() {
 
                 {/* Recent orders and popular items */}
                 <section className="dashboard-bottom">
+
+                  {/* Recent orders */}
                   <article className="panel recent-orders-panel">
                     <div className="panel-heading">
                       <div>
                         <h3>Recent Orders</h3>
-                        <p>Latest transactions from your restaurant</p>
+                        <p>
+                          Latest transactions from your restaurant
+                        </p>
                       </div>
 
                       <button
@@ -589,22 +849,75 @@ function Dashboard() {
                         </thead>
 
                         <tbody>
-                          <tr>
-                            <td
-                              colSpan="6"
-                              style={{
-                                textAlign: "center",
-                                padding: "30px",
-                              }}
-                            >
-                              No orders recorded yet.
-                            </td>
-                          </tr>
+                          {recentOrders.length > 0 ? (
+                            recentOrders.map((order) => (
+                              <tr key={order.id}>
+                                <td>
+                                  <strong>
+                                    {order.order_number}
+                                  </strong>
+                                </td>
+
+                                <td>
+                                  {order.customer_name || "Walk-in Customer"}
+                                </td>
+
+                                <td>
+                                  {order.order_type?.replaceAll("_", " ") ||
+                                    "—"}
+                                </td>
+
+                                <td>
+                                  <strong>
+                                    {formatCurrency(order.grand_total)}
+                                  </strong>
+                                </td>
+
+                                <td>
+                                  <span
+                                    style={{
+                                      display: "inline-block",
+                                      padding: "5px 9px",
+                                      borderRadius: 20,
+                                      fontSize: 11,
+                                      fontWeight: 600,
+                                      color:
+                                        statusColors[order.order_status] ||
+                                        statusColors.DEFAULT,
+                                      background: `${
+                                        statusColors[order.order_status] ||
+                                        statusColors.DEFAULT
+                                      }18`,
+                                    }}
+                                  >
+                                    {order.order_status}
+                                  </span>
+                                </td>
+
+                                <td>
+                                  {formatDashboardTime(order.created_at)}
+                                </td>
+                              </tr>
+                            ))
+                          ) : (
+                            <tr>
+                              <td
+                                colSpan="6"
+                                style={{
+                                  textAlign: "center",
+                                  padding: 30,
+                                }}
+                              >
+                                No orders recorded yet.
+                              </td>
+                            </tr>
+                          )}
                         </tbody>
                       </table>
                     </div>
                   </article>
 
+                  {/* Popular items */}
                   <article className="panel popular-panel">
                     <div className="panel-heading">
                       <div>
@@ -612,18 +925,64 @@ function Dashboard() {
                         <p>Best sellers this week</p>
                       </div>
 
-                      <button className="more-button" aria-label="More options">
+                      <button
+                        className="more-button"
+                        aria-label="More options"
+                      >
                         <MoreHorizontal size={20} />
                       </button>
                     </div>
 
                     <div className="popular-list">
-                      <p>No sales information available yet.</p>
+                      {popularItems.length > 0 ? (
+                        popularItems.map((item, index) => (
+                          <div
+                            key={`${item.itemName}-${index}`}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 12,
+                              padding: "13px 0",
+                              borderBottom: "1px solid #edf1ee",
+                            }}
+                          >
+                            <div>
+                              <strong
+                                style={{
+                                  display: "block",
+                                  fontSize: 13,
+                                  color: "#25372c",
+                                }}
+                              >
+                                {index + 1}. {item.itemName}
+                              </strong>
 
-                      <p>
-                        Popular dishes will appear after menu and billing
-                        modules are connected.
-                      </p>
+                              <span
+                                style={{
+                                  fontSize: 12,
+                                  color: "#839087",
+                                }}
+                              >
+                                {item.totalQuantity} sold
+                              </span>
+                            </div>
+
+                            <strong
+                              style={{
+                                fontSize: 13,
+                                color: "#158052",
+                              }}
+                            >
+                              {formatCurrency(item.totalSales)}
+                            </strong>
+                          </div>
+                        ))
+                      ) : (
+                        <div className="module-placeholder">
+                          <p>No popular items available this week.</p>
+                        </div>
+                      )}
                     </div>
                   </article>
                 </section>
@@ -652,13 +1011,15 @@ function Dashboard() {
                   <Utensils size={30} />
                 </div>
 
-                <p className="page-eyebrow">RESTAURANT WORKSPACE</p>
+                <p className="page-eyebrow">
+                  RESTAURANT WORKSPACE
+                </p>
 
                 <h1>{activePage}</h1>
 
                 <p>
-                  The {activePage} module will be developed and connected to
-                  your restaurant database in the next development stages.
+                  The {activePage} module will be developed and connected
+                  to your restaurant database in the next development stages.
                 </p>
 
                 <button
