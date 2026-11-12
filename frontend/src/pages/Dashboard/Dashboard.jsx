@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import api from "../../services/api";
 import Inventory from "../Inventory/Inventory";
 import Purchases from "../Purchases/Purchases";
+import Suppliers from "../Suppliers/Suppliers";
 
 import {
   LayoutDashboard,
@@ -13,6 +14,7 @@ import {
   ChefHat,
   Package,
   ShoppingBag,
+  Truck,
   Users,
   UserRound,
   BarChart3,
@@ -53,6 +55,7 @@ const navigation = [
       { name: "Kitchen Display", icon: ChefHat },
       { name: "Inventory", icon: Package },
       { name: "Purchases", icon: ShoppingBag },
+      { name: "Suppliers", icon: Truck },
       { name: "Customers", icon: Users },
       { name: "Staff", icon: UserRound },
       { name: "Branches", icon: Building2 },
@@ -633,6 +636,8 @@ function Dashboard() {
               <Inventory />
             ) : activePage === "Purchases" ? (
               <Purchases />
+            ) : activePage === "Suppliers" ? (
+              <Suppliers />
             ) : (
               <section className="module-placeholder">
                 <div className="placeholder-icon">
