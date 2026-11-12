@@ -7,6 +7,7 @@ import Purchases from "../Purchases/Purchases";
 import Suppliers from "../Suppliers/Suppliers";
 import Customers from "../Customers/Customers";
 import Staff from "../Staff/Staff";
+import Reports from "../Reports/Reports";
 import {
   LayoutDashboard,
   ShoppingCart,
@@ -643,6 +644,8 @@ function Dashboard() {
               <Customers />
             ) : activePage === "Staff" ? (
               <Staff />
+            ) : activePage === "Reports" ? (
+              <Reports />
             ) : (
               <section className="module-placeholder">
                 <div className="placeholder-icon">
