@@ -186,6 +186,11 @@ function Dashboard() {
       navigate("/kitchen");
       return;
     }
+    // Table Management
+    if (name === "Tables") {
+      navigate("/tables");
+      return;
+    }
 
     // Other modules
     setActivePage(name);
