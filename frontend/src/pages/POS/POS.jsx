@@ -38,6 +38,11 @@ function POS() {
   const [branchId, setBranchId] = useState("1");
   const [branch, setBranch] = useState(null);
 
+  // Dining table selection for dine-in orders
+  const [tables, setTables] = useState([]);
+  const [selectedTableId, setSelectedTableId] = useState("");
+  const [tablesLoading, setTablesLoading] = useState(false);
+
   const [categories, setCategories] = useState([]);
   const [menuItems, setMenuItems] = useState([]);
   const [cart, setCart] = useState([]);
@@ -108,6 +113,33 @@ function POS() {
     }
   };
 
+  // Load active dining tables for the selected branch
+  const loadTables = async (selectedBranchId = branchId) => {
+    if (!selectedBranchId) {
+      setTables([]);
+      return;
+    }
+
+    setTablesLoading(true);
+
+    try {
+      const response = await api.get("/tables", {
+        params: { branchId: selectedBranchId },
+      });
+
+      setTables(getArray(response, "tables"));
+    } catch (err) {
+      console.error("Dining table loading error:", err);
+      setTables([]);
+      setError(
+        err.response?.data?.message ||
+          "Unable to load dining tables. Please try again."
+      );
+    } finally {
+      setTablesLoading(false);
+    }
+  };
+
   useEffect(() => {
     loadBranches();
   }, []);
@@ -115,7 +147,9 @@ function POS() {
   useEffect(() => {
     if (branchId) {
       loadMenu(branchId);
+      loadTables(branchId);
       setCart([]);
+      setSelectedTableId("");
     }
   }, [branchId]);
 
@@ -248,6 +282,20 @@ function POS() {
     setPaymentMethod(method);
   };
 
+  const changeOrderType = (type) => {
+    setOrderType(type);
+    setSelectedTableId("");
+    setError("");
+  };
+
+  const availableTables = tables.filter(
+    (table) => table.status === "AVAILABLE" && Number(table.is_active) !== 0
+  );
+
+  const selectedTable = tables.find(
+    (table) => String(table.id) === String(selectedTableId)
+  );
+
   const clearCart = () => {
     setCart([]);
     setDiscount("0");
@@ -278,6 +326,11 @@ function POS() {
       return;
     }
 
+    if (orderType === "DINE_IN" && !selectedTableId) {
+      setError("Please select an available dining table.");
+      return;
+    }
+
     const amountToPay = Number(paymentAmount || grandTotal);
 
     if (!Number.isFinite(amountToPay) || amountToPay < 0) {
@@ -295,6 +348,8 @@ function POS() {
     try {
       const orderBody = {
         branch_id: Number(branchId),
+        table_id:
+          orderType === "DINE_IN" ? Number(selectedTableId) : null,
         order_type: orderType,
         customer_name: customerName.trim() || null,
         customer_phone: customerPhone.trim() || null,
@@ -324,9 +379,16 @@ function POS() {
         );
       }
 
-      setCompletedOrder(response.data.order || response.data);
+      const createdOrder = response.data.order || response.data;
+
+      setCompletedOrder({
+        ...createdOrder,
+        table_number: selectedTable?.table_number || null,
+      });
       setSuccess("Order created successfully.");
       setCart([]);
+      setSelectedTableId("");
+      loadTables(branchId);
       setDiscount("0");
       setPaymentAmount("");
       setCustomerName("");
@@ -594,7 +656,7 @@ function POS() {
               <button
                 key={type}
                 className={orderType === type ? "active" : ""}
-                onClick={() => setOrderType(type)}
+                onClick={() => changeOrderType(type)}
               >
                 {type === "DINE_IN"
                   ? "Dine in"
@@ -604,6 +666,36 @@ function POS() {
               </button>
             ))}
           </div>
+
+          {orderType === "DINE_IN" && (
+            <div className="pos-customer-fields pos-table-selector">
+              <label htmlFor="pos-dining-table">Select dining table</label>
+
+              {tablesLoading ? (
+                <p>Loading available tables...</p>
+              ) : availableTables.length > 0 ? (
+                <select
+                  id="pos-dining-table"
+                  value={selectedTableId}
+                  onChange={(event) => setSelectedTableId(event.target.value)}
+                >
+                  <option value="">Choose an available table</option>
+                  {availableTables.map((table) => (
+                    <option key={table.id} value={table.id}>
+                      {table.table_number}
+                      {table.section_name ? ` - ${table.section_name}` : ""}
+                      {` (${table.capacity} seats)`}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <p className="pos-table-empty">
+                  No available tables in this branch. Add or free a table in
+                  Table Management.
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="pos-customer-fields">
             <input
@@ -771,7 +863,13 @@ function POS() {
           <button
             className="pos-place-order"
             onClick={handleCreateOrder}
-            disabled={submitting || loading || cart.length === 0}
+            disabled={
+              submitting ||
+              loading ||
+              cart.length === 0 ||
+              (orderType === "DINE_IN" &&
+                (!selectedTableId || tablesLoading))
+            }
           >
             {submitting ? (
               <>
@@ -816,6 +914,13 @@ function POS() {
 
               <span>Order type</span>
               <strong>{orderType.replace("_", " ")}</strong>
+
+              {completedOrder?.table_number && (
+                <>
+                  <span>Dining table</span>
+                  <strong>{completedOrder.table_number}</strong>
+                </>
+              )}
 
               <span>Grand total</span>
               <strong>{formatCurrency(grandTotal)}</strong>

@@ -1,4 +1,3 @@
-
 const db = require("../config/db");
 const crypto = require("crypto");
 
@@ -173,6 +172,7 @@ exports.createOrder = async (req, res) => {
 
     const {
       branch_id,
+      table_id,
       order_type = "TAKEAWAY",
       items,
       discount_amount = 0,
@@ -206,6 +206,29 @@ exports.createOrder = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Invalid order type."
+      });
+    }
+
+    // Dine-in orders must have a valid table. Other order types must not.
+    const tableId =
+      table_id === undefined || table_id === null || table_id === ""
+        ? null
+        : Number(table_id);
+
+    if (
+      order_type === "DINE_IN" &&
+      (!Number.isSafeInteger(tableId) || tableId <= 0)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select a dining table."
+      });
+    }
+
+    if (order_type !== "DINE_IN" && tableId !== null) {
+      return res.status(400).json({
+        success: false,
+        message: "A table can only be selected for dine-in orders."
       });
     }
 
@@ -520,6 +543,32 @@ exports.createOrder = async (req, res) => {
     await connection.beginTransaction();
     transactionStarted = true;
 
+    // Lock the selected table so two cashiers cannot book it at once.
+    if (order_type === "DINE_IN") {
+      const [tables] = await connection.execute(
+        `SELECT id, status
+         FROM dining_tables
+         WHERE id = ?
+           AND restaurant_id = ?
+           AND branch_id = ?
+           AND is_active = 1
+         FOR UPDATE`,
+        [tableId, membership.restaurant_id, branchId]
+      );
+
+      if (tables.length === 0) {
+        const tableError = new Error("Selected dining table was not found.");
+        tableError.statusCode = 404;
+        throw tableError;
+      }
+
+      if (tables[0].status !== "AVAILABLE") {
+        const tableError = new Error("Selected table is not available.");
+        tableError.statusCode = 409;
+        throw tableError;
+      }
+    }
+
     const orderNumber =
       `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-` +
       crypto.randomUUID().slice(0, 8).toUpperCase();
@@ -528,6 +577,7 @@ exports.createOrder = async (req, res) => {
       `INSERT INTO orders (
           restaurant_id,
           branch_id,
+          table_id,
           created_by_user_id,
           order_number,
           order_type,
@@ -546,12 +596,13 @@ exports.createOrder = async (req, res) => {
           notes,
           placed_at
        ) VALUES (
-          ?, ?, ?, ?, ?, 'PLACED', ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?, 'PLACED', ?, ?, ?, ?,
           ?, ?, ?, 0.00, ?, ?, ?, ?, NOW()
        )`,
       [
         membership.restaurant_id,
         branchId,
+        tableId,
         userId,
         orderNumber,
         order_type,
@@ -572,6 +623,26 @@ exports.createOrder = async (req, res) => {
     );
 
     const orderId = orderResult.insertId;
+
+    // Mark the selected table occupied within the same transaction.
+    if (order_type === "DINE_IN") {
+      const [tableUpdate] = await connection.execute(
+        `UPDATE dining_tables
+         SET status = 'OCCUPIED'
+         WHERE id = ?
+           AND restaurant_id = ?
+           AND branch_id = ?
+           AND status = 'AVAILABLE'
+           AND is_active = 1`,
+        [tableId, membership.restaurant_id, branchId]
+      );
+
+      if (tableUpdate.affectedRows !== 1) {
+        const tableError = new Error("Unable to reserve the selected table.");
+        tableError.statusCode = 409;
+        throw tableError;
+      }
+    }
 
     // --------------------------------------
     // 6. SAVE ORDER ITEMS
@@ -660,6 +731,7 @@ exports.createOrder = async (req, res) => {
         id: orderId,
         order_number: orderNumber,
         branch_id: branchId,
+        table_id: tableId,
         order_type,
         order_status: "PLACED",
         payment_status: paymentStatus,
@@ -684,9 +756,9 @@ exports.createOrder = async (req, res) => {
 
     console.error("Create POS order error:", error);
 
-    return res.status(500).json({
+    return res.status(error.statusCode || 500).json({
       success: false,
-      message: "Unable to create order."
+      message: error.statusCode ? error.message : "Unable to create order."
     });
 
   } finally {

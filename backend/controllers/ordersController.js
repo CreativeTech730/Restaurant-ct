@@ -315,6 +315,9 @@ exports.getOrderDetails = async (req, res) => {
 // ==========================================
 
 exports.updateOrderStatus = async (req, res) => {
+  let connection;
+  let transactionStarted = false;
+
   try {
     const orderId = Number(req.params.id);
     const { order_status } = req.body;
@@ -357,22 +360,32 @@ exports.updateOrderStatus = async (req, res) => {
       params.push(membership.branch_id);
     }
 
-    const [orders] = await db.execute(
-      `SELECT id, order_status
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    transactionStarted = true;
+
+    // Lock this order so two users cannot update its status simultaneously.
+    const [orders] = await connection.execute(
+      `SELECT id, order_status, order_type, table_id, branch_id
        FROM orders
        WHERE ${conditions.join(" AND ")}
-       LIMIT 1`,
+       LIMIT 1
+       FOR UPDATE`,
       params
     );
 
     if (orders.length === 0) {
+      await connection.rollback();
+      transactionStarted = false;
+
       return res.status(404).json({
         success: false,
         message: "Order not found."
       });
     }
 
-    const currentStatus = orders[0].order_status;
+    const currentOrder = orders[0];
+    const currentStatus = currentOrder.order_status;
 
     const allowedTransitions = {
       DRAFT: ["PLACED", "CANCELLED"],
@@ -384,13 +397,16 @@ exports.updateOrderStatus = async (req, res) => {
     };
 
     if (!allowedTransitions[currentStatus].includes(order_status)) {
+      await connection.rollback();
+      transactionStarted = false;
+
       return res.status(400).json({
         success: false,
         message: `Cannot change order status from ${currentStatus} to ${order_status}.`
       });
     }
 
-    await db.execute(
+    await connection.execute(
       `UPDATE orders
        SET order_status = ?,
            completed_at = CASE
@@ -405,6 +421,74 @@ exports.updateOrderStatus = async (req, res) => {
       [order_status, order_status, order_status, ...params]
     );
 
+    let tableReleased = false;
+
+    // Release a dine-in table only when this order is completed/cancelled
+    // and no other active order is still using the same table.
+    const isTerminalStatus =
+      order_status === "COMPLETED" || order_status === "CANCELLED";
+
+    if (
+      isTerminalStatus &&
+      currentOrder.order_type === "DINE_IN" &&
+      currentOrder.table_id !== null
+    ) {
+      // Lock the table row before checking for other active orders.
+      const [tables] = await connection.execute(
+        `SELECT id, status
+         FROM dining_tables
+         WHERE id = ?
+           AND restaurant_id = ?
+           AND branch_id = ?
+         FOR UPDATE`,
+        [
+          currentOrder.table_id,
+          membership.restaurant_id,
+          currentOrder.branch_id
+        ]
+      );
+
+      if (tables.length > 0 && tables[0].status === "OCCUPIED") {
+        const [activeOrders] = await connection.execute(
+          `SELECT id
+           FROM orders
+           WHERE restaurant_id = ?
+             AND branch_id = ?
+             AND table_id = ?
+             AND id <> ?
+             AND order_status IN ('DRAFT', 'PLACED', 'PREPARING', 'READY')
+           LIMIT 1`,
+          [
+            membership.restaurant_id,
+            currentOrder.branch_id,
+            currentOrder.table_id,
+            orderId
+          ]
+        );
+
+        if (activeOrders.length === 0) {
+          const [releaseResult] = await connection.execute(
+            `UPDATE dining_tables
+             SET status = 'AVAILABLE'
+             WHERE id = ?
+               AND restaurant_id = ?
+               AND branch_id = ?
+               AND status = 'OCCUPIED'`,
+            [
+              currentOrder.table_id,
+              membership.restaurant_id,
+              currentOrder.branch_id
+            ]
+          );
+
+          tableReleased = releaseResult.affectedRows === 1;
+        }
+      }
+    }
+
+    await connection.commit();
+    transactionStarted = false;
+
     return res.json({
       success: true,
       message: "Order status updated successfully.",
@@ -412,14 +496,35 @@ exports.updateOrderStatus = async (req, res) => {
         id: orderId,
         previous_status: currentStatus,
         order_status
-      }
+      },
+      table: currentOrder.table_id
+        ? {
+            id: currentOrder.table_id,
+            released: tableReleased,
+            status: tableReleased ? "AVAILABLE" : undefined
+          }
+        : null
     });
+
   } catch (error) {
+    if (connection && transactionStarted) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error("Order status rollback error:", rollbackError);
+      }
+    }
+
     console.error("Update order status error:", error);
 
     return res.status(500).json({
       success: false,
       message: "Unable to update order status."
     });
+
+  } finally {
+    if (connection) {
+      connection.release();
+    }
   }
 };
