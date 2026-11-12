@@ -3,6 +3,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useNavigate } from "react-router-dom";
 import api from "../../services/api";
 import Inventory from "../Inventory/Inventory";
+import Purchases from "../Purchases/Purchases";
 
 import {
   LayoutDashboard,
@@ -630,6 +631,8 @@ function Dashboard() {
             activePage !== "Dashboard" &&
             (activePage === "Inventory" ? (
               <Inventory />
+            ) : activePage === "Purchases" ? (
+              <Purchases />
             ) : (
               <section className="module-placeholder">
                 <div className="placeholder-icon">

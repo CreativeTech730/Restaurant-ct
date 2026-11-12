@@ -18,6 +18,8 @@ const posRoutes = require("./routes/posRoutes");
 const ordersRoutes = require("./routes/ordersRoutes");
 const tablesRoutes = require("./routes/tablesRoutes");
 const inventoryRoutes = require("./routes/inventoryRoutes");
+const supplierRoutes = require("./routes/supplierRoutes");
+const purchaseRoutes = require("./routes/purchaseRoutes");
 const app = express();
 
 app.disable("x-powered-by");
@@ -87,6 +89,10 @@ app.use("/api/orders", ordersRoutes);
 app.use("/api/tables", tablesRoutes);
 // Inventory endpoints
 app.use("/api/inventory", inventoryRoutes);
+// Supplier management endpoints
+app.use("/api/suppliers", supplierRoutes);
+// Purchase management endpoints
+app.use("/api/purchases", purchaseRoutes);
 
 // Global error handler
 app.use((error, req, res, next) => {
