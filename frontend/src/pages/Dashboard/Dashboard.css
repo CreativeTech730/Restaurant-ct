@@ -1,0 +1,130 @@
+
+/* Sales Overview Controls */
+.sales-controls {
+  margin-top: 18px;
+}
+
+.sales-period-buttons,
+.sales-chart-types {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.sales-period-button,
+.sales-chart-type {
+  border: 1px solid #e3ebe5;
+  background: #fff;
+  color: #64756a;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.sales-period-button:hover,
+.sales-chart-type:hover {
+  border-color: #15945b;
+  color: #15945b;
+}
+
+.sales-period-button.active,
+.sales-chart-type.active {
+  background: #eaf7ef;
+  border-color: #15945b;
+  color: #158052;
+}
+
+.sales-custom-dates {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 13px;
+}
+
+.sales-custom-dates input {
+  min-width: 135px;
+  padding: 9px 10px;
+  border: 1px solid #e3ebe5;
+  border-radius: 8px;
+  color: #34483a;
+  background: #fff;
+  font-size: 12px;
+  outline: none;
+}
+
+.sales-custom-dates input:focus {
+  border-color: #15945b;
+}
+
+.sales-custom-dates span {
+  color: #829087;
+  font-size: 12px;
+}
+
+.sales-apply-button {
+  padding: 9px 15px;
+  background: #15945b;
+  border: 1px solid #15945b;
+  color: #fff;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sales-apply-button:hover {
+  background: #107748;
+}
+
+.sales-chart-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+  flex-wrap: wrap;
+  margin-top: 22px;
+  margin-bottom: 12px;
+}
+
+.sales-chart-toolbar .sales-total {
+  margin: 0;
+}
+
+.sales-chart-types {
+  justify-content: flex-end;
+}
+
+.sales-chart-message {
+  min-height: 250px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  color: #829087;
+  font-size: 13px;
+  text-align: center;
+}
+
+@media (max-width: 600px) {
+  .sales-chart-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .sales-chart-types {
+    justify-content: flex-start;
+  }
+
+  .sales-custom-dates {
+    align-items: stretch;
+  }
+
+  .sales-custom-dates input {
+    flex: 1;
+    min-width: 0;
+  }
+}

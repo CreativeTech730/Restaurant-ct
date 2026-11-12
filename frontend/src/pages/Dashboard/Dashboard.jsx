@@ -1,4 +1,4 @@
-
+import "./Dashboard.css";
 import { useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { useNavigate } from "react-router-dom";
@@ -46,6 +46,10 @@ import {
   ResponsiveContainer,
   AreaChart,
   Area,
+  BarChart,
+  Bar,
+  LineChart,
+  Line,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -99,6 +103,59 @@ const statusColors = {
   DEFAULT: "#64748b",
 };
 
+// Return today's date in the restaurant's configured timezone.
+const getDateInTimezone = (timezone = "Asia/Kolkata") => {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value])
+  );
+
+  return `${values.year}-${values.month}-${values.day}`;
+};
+
+// Calculate a date range for the selected sales period.
+const getSalesDateRange = (period, timezone) => {
+  const today = getDateInTimezone(timezone);
+  const currentDate = new Date(`${today}T00:00:00.000Z`);
+  const year = currentDate.getUTCFullYear();
+  const month = currentDate.getUTCMonth();
+  const day = currentDate.getUTCDate();
+
+  if (period === "today") {
+    return { from: today, to: today };
+  }
+
+  if (period === "week") {
+    const daysFromMonday = (currentDate.getUTCDay() + 6) % 7;
+    const monday = new Date(currentDate);
+    monday.setUTCDate(day - daysFromMonday);
+
+    return {
+      from: monday.toISOString().slice(0, 10),
+      to: today,
+    };
+  }
+
+  if (period === "month") {
+    return {
+      from: `${year}-${String(month + 1).padStart(2, "0")}-01`,
+      to: today,
+    };
+  }
+
+  if (period === "year") {
+    return { from: `${year}-01-01`, to: today };
+  }
+
+  return { from: today, to: today };
+};
+
 function Dashboard() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -110,6 +167,14 @@ function Dashboard() {
   const [dashboardData, setDashboardData] = useState(null);
   const [dashboardLoading, setDashboardLoading] = useState(true);
   const [dashboardError, setDashboardError] = useState("");
+
+  // Sales overview controls
+  const [salesPeriod, setSalesPeriod] = useState("week");
+  const [chartType, setChartType] = useState("area");
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
+  const [salesLoading, setSalesLoading] = useState(false);
+  const [salesError, setSalesError] = useState("");
 
   // Load dashboard information
   const fetchDashboard = async () => {
@@ -135,6 +200,68 @@ function Dashboard() {
   useEffect(() => {
     fetchDashboard();
   }, []);
+
+  // Reload only the sales graph when its date range changes.
+  const fetchSalesRange = async (from, to) => {
+    if (!from || !to || from > to) {
+      return;
+    }
+
+    try {
+      setSalesLoading(true);
+      setSalesError("");
+
+      const response = await api.get("/dashboard/overview", {
+        params: { from, to },
+      });
+
+      setDashboardData((previous) => ({
+        ...previous,
+        dailySales: response.data.dailySales || [],
+        salesRange: response.data.salesRange,
+      }));
+    } catch (error) {
+      console.error("Sales overview loading error:", error);
+      setSalesError(
+        error.response?.data?.message ||
+          "Unable to load sales data for this period."
+      );
+    } finally {
+      setSalesLoading(false);
+    }
+  };
+
+  const handleSalesPeriodChange = (period) => {
+    setSalesPeriod(period);
+    setSalesError("");
+
+    if (period === "custom") {
+      setCustomFrom(dashboardData?.salesRange?.from || "");
+      setCustomTo(dashboardData?.salesRange?.to || "");
+      return;
+    }
+
+    const range = getSalesDateRange(
+      period,
+      dashboardData?.restaurant?.timezone || "Asia/Kolkata"
+    );
+
+    fetchSalesRange(range.from, range.to);
+  };
+
+  const applyCustomSalesRange = () => {
+    if (!customFrom || !customTo) {
+      setSalesError("Please select both a start date and an end date.");
+      return;
+    }
+
+    if (customFrom > customTo) {
+      setSalesError("Start date cannot be after end date.");
+      return;
+    }
+
+    fetchSalesRange(customFrom, customTo);
+  };
 
   const restaurant = dashboardData?.restaurant;
   const statsData = dashboardData?.stats;
@@ -195,18 +322,23 @@ function Dashboard() {
     });
   };
 
-  // Prepare weekly sales chart data
+  // Prepare sales chart data. Treat API dates as date-only values so
+  // browser timezone conversion cannot shift the displayed calendar day.
   const salesChartData = dailySales.map((item) => ({
     ...item,
-    day: new Date(item.date).toLocaleDateString("en-IN", {
-      weekday: "short",
-      day: "numeric",
-      timeZone: timezone,
-    }),
+    day: new Date(`${item.date}T00:00:00.000Z`).toLocaleDateString(
+      "en-IN",
+      {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        timeZone: "UTC",
+      }
+    ),
     totalSales: Number(item.totalSales || 0),
   }));
 
-  const weeklySalesTotal = dailySales.reduce(
+  const selectedSalesTotal = dailySales.reduce(
     (total, item) => total + Number(item.totalSales || 0),
     0
   );
@@ -600,103 +732,275 @@ function Dashboard() {
                     <div className="panel-heading">
                       <div>
                         <h3>Sales Overview</h3>
-                        <p>Revenue performance this week</p>
+                        <p>Revenue performance for your selected period</p>
+                      </div>
+                    </div>
+
+                    {/* Date period filters */}
+                    <div className="sales-controls">
+                      <div className="sales-period-buttons">
+                        {[
+                          { label: "Today", value: "today" },
+                          { label: "This Week", value: "week" },
+                          { label: "This Month", value: "month" },
+                          { label: "This Year", value: "year" },
+                          { label: "Custom", value: "custom" },
+                        ].map((period) => (
+                          <button
+                            key={period.value}
+                            type="button"
+                            className={`sales-period-button ${
+                              salesPeriod === period.value ? "active" : ""
+                            }`}
+                            onClick={() =>
+                              handleSalesPeriodChange(period.value)
+                            }
+                          >
+                            {period.label}
+                          </button>
+                        ))}
                       </div>
 
-                      <span className="date-filter">
-                        This week
-                      </span>
-                    </div>
+                      {salesPeriod === "custom" && (
+                        <div className="sales-custom-dates">
+                          <input
+                            type="date"
+                            value={customFrom}
+                            max={customTo || getDateInTimezone(timezone)}
+                            onChange={(event) =>
+                              setCustomFrom(event.target.value)
+                            }
+                            aria-label="Start date"
+                          />
 
-                    <div className="sales-total">
-                      <h2>{formatCurrency(weeklySalesTotal)}</h2>
+                          <span>to</span>
 
-                      <span>
-                        Total completed sales this week
-                      </span>
-                    </div>
+                          <input
+                            type="date"
+                            value={customTo}
+                            min={customFrom || undefined}
+                            max={getDateInTimezone(timezone)}
+                            onChange={(event) =>
+                              setCustomTo(event.target.value)
+                            }
+                            aria-label="End date"
+                          />
 
-                    <div className="chart-container">
-                      {salesChartData.length > 0 ? (
-                        <ResponsiveContainer width="100%" height={250}>
-                          <AreaChart
-                            data={salesChartData}
-                            margin={{
-                              top: 10,
-                              right: 15,
-                              left: 5,
-                              bottom: 5,
-                            }}
+                          <button
+                            type="button"
+                            className="sales-apply-button"
+                            onClick={applyCustomSalesRange}
                           >
-                            <defs>
-                              <linearGradient
-                                id="salesGradient"
-                                x1="0"
-                                y1="0"
-                                x2="0"
-                                y2="1"
-                              >
-                                <stop
-                                  offset="0%"
-                                  stopColor="#15945b"
-                                  stopOpacity={0.28}
-                                />
-                                <stop
-                                  offset="95%"
-                                  stopColor="#15945b"
-                                  stopOpacity={0.02}
-                                />
-                              </linearGradient>
-                            </defs>
+                            Apply
+                          </button>
+                        </div>
+                      )}
+                    </div>
 
-                            <CartesianGrid
-                              strokeDasharray="3 3"
-                              vertical={false}
-                              stroke="#e8eee9"
-                            />
+                    {/* Sales total and chart type */}
+                    <div className="sales-chart-toolbar">
+                      <div className="sales-total">
+                        <h2>{formatCurrency(selectedSalesTotal)}</h2>
+                        <span>
+                          Total completed sales
+                          {dashboardData?.salesRange
+                            ? ` · ${dashboardData.salesRange.totalDays} days`
+                            : ""}
+                        </span>
+                      </div>
 
-                            <XAxis
-                              dataKey="day"
-                              axisLine={false}
-                              tickLine={false}
-                              tick={{ fill: "#829087", fontSize: 12 }}
-                            />
+                      <div className="sales-chart-types">
+                        {[
+                          { label: "Area", value: "area" },
+                          { label: "Bar", value: "bar" },
+                          { label: "Line", value: "line" },
+                        ].map((type) => (
+                          <button
+                            key={type.value}
+                            type="button"
+                            className={`sales-chart-type ${
+                              chartType === type.value ? "active" : ""
+                            }`}
+                            onClick={() => setChartType(type.value)}
+                          >
+                            {type.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
-                            <YAxis
-                              axisLine={false}
-                              tickLine={false}
-                              tick={{ fill: "#829087", fontSize: 11 }}
-                              tickFormatter={(value) =>
-                                `₹${value}`
-                              }
-                            />
-
-                            <Tooltip
-                              formatter={(value) => [
-                                formatCurrency(value),
-                                "Sales",
-                              ]}
-                              contentStyle={{
-                                borderRadius: "10px",
-                                border: "1px solid #e5ece7",
+                    {/* Sales chart */}
+                    <div className="chart-container">
+                      {salesLoading ? (
+                        <div className="sales-chart-message">
+                          Loading sales data...
+                        </div>
+                      ) : salesError ? (
+                        <div className="sales-chart-message">
+                          {salesError}
+                        </div>
+                      ) : salesChartData.length > 0 ? (
+                        <ResponsiveContainer width="100%" height={280}>
+                          {chartType === "bar" ? (
+                            <BarChart
+                              data={salesChartData}
+                              margin={{
+                                top: 10,
+                                right: 15,
+                                left: 5,
+                                bottom: 5,
                               }}
-                            />
-
-                            <Area
-                              type="monotone"
-                              dataKey="totalSales"
-                              stroke="#15945b"
-                              strokeWidth={3}
-                              fill="url(#salesGradient)"
-                              activeDot={{ r: 6 }}
-                            />
-                          </AreaChart>
+                            >
+                              <CartesianGrid
+                                strokeDasharray="3 3"
+                                vertical={false}
+                                stroke="#e8eee9"
+                              />
+                              <XAxis
+                                dataKey="day"
+                                axisLine={false}
+                                tickLine={false}
+                                tick={{ fill: "#829087", fontSize: 12 }}
+                              />
+                              <YAxis
+                                axisLine={false}
+                                tickLine={false}
+                                tick={{ fill: "#829087", fontSize: 11 }}
+                                tickFormatter={(value) => `₹${value}`}
+                              />
+                              <Tooltip
+                                formatter={(value) => [
+                                  formatCurrency(value),
+                                  "Sales",
+                                ]}
+                                contentStyle={{
+                                  borderRadius: "10px",
+                                  border: "1px solid #e5ece7",
+                                }}
+                              />
+                              <Bar
+                                dataKey="totalSales"
+                                fill="#15945b"
+                                radius={[5, 5, 0, 0]}
+                              />
+                            </BarChart>
+                          ) : chartType === "line" ? (
+                            <LineChart
+                              data={salesChartData}
+                              margin={{
+                                top: 10,
+                                right: 15,
+                                left: 5,
+                                bottom: 5,
+                              }}
+                            >
+                              <CartesianGrid
+                                strokeDasharray="3 3"
+                                vertical={false}
+                                stroke="#e8eee9"
+                              />
+                              <XAxis
+                                dataKey="day"
+                                axisLine={false}
+                                tickLine={false}
+                                tick={{ fill: "#829087", fontSize: 12 }}
+                              />
+                              <YAxis
+                                axisLine={false}
+                                tickLine={false}
+                                tick={{ fill: "#829087", fontSize: 11 }}
+                                tickFormatter={(value) => `₹${value}`}
+                              />
+                              <Tooltip
+                                formatter={(value) => [
+                                  formatCurrency(value),
+                                  "Sales",
+                                ]}
+                                contentStyle={{
+                                  borderRadius: "10px",
+                                  border: "1px solid #e5ece7",
+                                }}
+                              />
+                              <Line
+                                type="monotone"
+                                dataKey="totalSales"
+                                stroke="#15945b"
+                                strokeWidth={3}
+                                dot={{ r: 4, fill: "#15945b" }}
+                                activeDot={{ r: 7 }}
+                              />
+                            </LineChart>
+                          ) : (
+                            <AreaChart
+                              data={salesChartData}
+                              margin={{
+                                top: 10,
+                                right: 15,
+                                left: 5,
+                                bottom: 5,
+                              }}
+                            >
+                              <defs>
+                                <linearGradient
+                                  id="salesGradient"
+                                  x1="0"
+                                  y1="0"
+                                  x2="0"
+                                  y2="1"
+                                >
+                                  <stop
+                                    offset="0%"
+                                    stopColor="#15945b"
+                                    stopOpacity={0.28}
+                                  />
+                                  <stop
+                                    offset="95%"
+                                    stopColor="#15945b"
+                                    stopOpacity={0.02}
+                                  />
+                                </linearGradient>
+                              </defs>
+                              <CartesianGrid
+                                strokeDasharray="3 3"
+                                vertical={false}
+                                stroke="#e8eee9"
+                              />
+                              <XAxis
+                                dataKey="day"
+                                axisLine={false}
+                                tickLine={false}
+                                tick={{ fill: "#829087", fontSize: 12 }}
+                              />
+                              <YAxis
+                                axisLine={false}
+                                tickLine={false}
+                                tick={{ fill: "#829087", fontSize: 11 }}
+                                tickFormatter={(value) => `₹${value}`}
+                              />
+                              <Tooltip
+                                formatter={(value) => [
+                                  formatCurrency(value),
+                                  "Sales",
+                                ]}
+                                contentStyle={{
+                                  borderRadius: "10px",
+                                  border: "1px solid #e5ece7",
+                                }}
+                              />
+                              <Area
+                                type="monotone"
+                                dataKey="totalSales"
+                                stroke="#15945b"
+                                strokeWidth={3}
+                                fill="url(#salesGradient)"
+                                activeDot={{ r: 6 }}
+                              />
+                            </AreaChart>
+                          )}
                         </ResponsiveContainer>
                       ) : (
-                        <div className="module-placeholder">
-                          <p>
-                            No completed sales available for this week.
-                          </p>
+                        <div className="sales-chart-message">
+                          No sales data available for this period.
                         </div>
                       )}
                     </div>
