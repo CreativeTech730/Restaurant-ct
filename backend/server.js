@@ -15,6 +15,7 @@ const branchRoutes = require("./routes/branchRoutes");
 const branchSettingsRoutes = require("./routes/branchSettingsRoutes");
 const menuRoutes = require("./routes/menuRoutes");
 const posRoutes = require("./routes/posRoutes");
+const ordersRoutes = require("./routes/ordersRoutes");
 const app = express();
 
 app.disable("x-powered-by");
@@ -78,6 +79,8 @@ app.use("/api/branch-settings", branchSettingsRoutes);
 app.use("/api/menu", menuRoutes);
 // POS endpoints
 app.use("/api/pos", posRoutes);
+// Order management endpoints
+app.use("/api/orders", ordersRoutes);
 
 // Global error handler
 app.use((error, req, res, next) => {

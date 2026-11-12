@@ -1,4 +1,3 @@
-
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import { AuthProvider } from "./context/AuthContext";
@@ -17,6 +16,7 @@ import BranchSettings from "./pages/Branches/BranchSettings";
 import Menu from "./pages/Menu/Menu";
 import Categories from "./pages/Menu/Categories";
 import POS from "./pages/POS/POS";
+import Orders from "./pages/Orders/Orders";
 
 import "./App.css";
 
@@ -25,20 +25,11 @@ function App() {
     <BrowserRouter>
       <AuthProvider>
         <Routes>
-          <Route
-            path="/"
-            element={<Navigate to="/login" replace />}
-          />
+          <Route path="/" element={<Navigate to="/login" replace />} />
 
-          <Route
-            path="/login"
-            element={<Login />}
-          />
+          <Route path="/login" element={<Login />} />
 
-          <Route
-            path="/register"
-            element={<Register />}
-          />
+          <Route path="/register" element={<Register />} />
 
           <Route
             path="/dashboard"
@@ -102,11 +93,16 @@ function App() {
               </ProtectedRoute>
             }
           />
-
           <Route
-            path="*"
-            element={<Navigate to="/login" replace />}
+            path="/orders"
+            element={
+              <ProtectedRoute>
+                <Orders />
+              </ProtectedRoute>
+            }
           />
+
+          <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       </AuthProvider>
     </BrowserRouter>

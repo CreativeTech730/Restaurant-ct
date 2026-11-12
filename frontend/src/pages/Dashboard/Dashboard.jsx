@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { useNavigate } from "react-router-dom";
@@ -93,7 +92,7 @@ function Dashboard() {
 
       setDashboardError(
         error.response?.data?.message ||
-          "Unable to load your restaurant dashboard."
+          "Unable to load your restaurant dashboard.",
       );
     } finally {
       setDashboardLoading(false);
@@ -175,6 +174,11 @@ function Dashboard() {
     // Category Management
     if (name === "Category Management") {
       navigate("/categories");
+      return;
+    }
+    // Order Management
+    if (name === "Orders") {
+      navigate("/orders");
       return;
     }
 
@@ -269,9 +273,7 @@ function Dashboard() {
               {group.items.map(({ name, icon: Icon }) => (
                 <button
                   key={name}
-                  className={`nav-item ${
-                    activePage === name ? "active" : ""
-                  }`}
+                  className={`nav-item ${activePage === name ? "active" : ""}`}
                   onClick={() => handleNavigation(name)}
                 >
                   <Icon size={19} />
@@ -333,10 +335,7 @@ function Dashboard() {
               <kbd>⌘ K</kbd>
             </div>
 
-            <button
-              className="notification-button"
-              aria-label="Notifications"
-            >
+            <button className="notification-button" aria-label="Notifications">
               <Bell size={19} />
               <span />
             </button>
@@ -399,10 +398,7 @@ function Dashboard() {
 
               <p>{dashboardError}</p>
 
-              <button
-                className="primary-action"
-                onClick={fetchDashboard}
-              >
+              <button className="primary-action" onClick={fetchDashboard}>
                 Retry
               </button>
             </section>
@@ -469,9 +465,7 @@ function Dashboard() {
                         <h2>{stat.value}</h2>
 
                         <div className="stat-bottom">
-                          <span className="neutral-change">
-                            Not connected
-                          </span>
+                          <span className="neutral-change">Not connected</span>
 
                           <span>{stat.description}</span>
                         </div>
@@ -518,10 +512,7 @@ function Dashboard() {
                         <p>Today's order status</p>
                       </div>
 
-                      <button
-                        className="more-button"
-                        aria-label="More options"
-                      >
+                      <button className="more-button" aria-label="More options">
                         <MoreHorizontal size={20} />
                       </button>
                     </div>
@@ -604,10 +595,7 @@ function Dashboard() {
                         <p>Best sellers this week</p>
                       </div>
 
-                      <button
-                        className="more-button"
-                        aria-label="More options"
-                      >
+                      <button className="more-button" aria-label="More options">
                         <MoreHorizontal size={20} />
                       </button>
                     </div>
