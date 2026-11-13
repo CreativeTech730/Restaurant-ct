@@ -1,5 +1,6 @@
 
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Search,
   Plus,
@@ -34,6 +35,8 @@ const getArray = (response, key) => {
 };
 
 function POS() {
+  const navigate = useNavigate();
+
   const [branches, setBranches] = useState([]);
   const [branchId, setBranchId] = useState("1");
   const [branch, setBranch] = useState(null);
@@ -464,6 +467,17 @@ function POS() {
     <div className="pos-page">
       <header className="pos-header">
         <div className="pos-header-title">
+          <button
+            type="button"
+            className="pos-back-button"
+            onClick={() => navigate("/dashboard")}
+            aria-label="Back to dashboard"
+            title="Back to dashboard"
+          >
+            <ArrowLeft size={18} />
+            <span>Back</span>
+          </button>
+
           <div className="pos-header-icon">
             <ShoppingCart size={23} />
           </div>
@@ -630,7 +644,20 @@ function POS() {
                 );
 
                 return (
-                  <article className="pos-item-card" key={item.id}>
+                  <article
+                    className="pos-item-card"
+                    key={item.id}
+                    onClick={() => addToCart(item)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        addToCart(item);
+                      }
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Add ${item.item_name} to cart`}
+                  >
                     <div className="pos-item-top">
                       <span
                         className={`pos-food-indicator ${
@@ -663,8 +690,12 @@ function POS() {
                       </div>
 
                       <button
+                        type="button"
                         className="pos-add-button"
-                        onClick={() => addToCart(item)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          addToCart(item);
+                        }}
                         aria-label={`Add ${item.item_name}`}
                       >
                         <Plus size={19} />
