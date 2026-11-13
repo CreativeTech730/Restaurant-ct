@@ -185,10 +185,12 @@ export default function Orders() {
   return (
     <div className="orders-page">
       <div className="orders-heading">
-        <div>
+        <div className="orders-heading-left">
+          <div>
           <span className="orders-eyebrow">RESTAURANT MANAGEMENT</span>
           <h1>Orders Management</h1>
           <p>Track orders, view billing details and manage order progress.</p>
+          </div>
         </div>
 
         <button className="orders-refresh-btn" onClick={loadOrders}>

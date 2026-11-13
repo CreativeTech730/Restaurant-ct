@@ -3,7 +3,15 @@ import { useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { useNavigate } from "react-router-dom";
 import api from "../../services/api";
-
+import RestaurantProfile from "../Settings/RestaurantProfile";
+import Branches from "../Branches/Branches";
+import BranchSettings from "../Branches/BranchSettings";
+import MenuModule from "../Menu/Menu";
+import Categories from "../Menu/Categories";
+import POS from "../POS/POS";
+import Orders from "../Orders/Orders";
+import Kitchen from "../Kitchen/Kitchen";
+import Tables from "../Tables/Tables";
 import Inventory from "../Inventory/Inventory";
 import Purchases from "../Purchases/Purchases";
 import Suppliers from "../Suppliers/Suppliers";
@@ -360,60 +368,9 @@ function Dashboard() {
     }
   };
 
-  // Sidebar navigation
+  // Sidebar navigation: switch modules without leaving the Dashboard layout.
   const handleNavigation = (name) => {
     setSidebarOpen(false);
-
-    if (name === "Dashboard") {
-      setActivePage("Dashboard");
-      return;
-    }
-
-    if (name === "POS Billing") {
-      navigate("/pos");
-      return;
-    }
-
-    if (name === "Settings") {
-      navigate("/settings/restaurant");
-      return;
-    }
-
-    if (name === "Branches") {
-      navigate("/branches");
-      return;
-    }
-
-    if (name === "Branch Settings") {
-      navigate("/branch-settings");
-      return;
-    }
-
-    if (name === "Menu Management") {
-      navigate("/menu");
-      return;
-    }
-
-    if (name === "Category Management") {
-      navigate("/categories");
-      return;
-    }
-
-    if (name === "Orders") {
-      navigate("/orders");
-      return;
-    }
-
-    if (name === "Kitchen Display") {
-      navigate("/kitchen");
-      return;
-    }
-
-    if (name === "Tables") {
-      navigate("/tables");
-      return;
-    }
-
     setActivePage(name);
   };
 
@@ -1293,11 +1250,23 @@ function Dashboard() {
               </>
             )}
 
-          {/* Other modules */}
+          {/* Other modules - keep every module inside the Dashboard layout */}
           {!dashboardLoading &&
             !dashboardError &&
             activePage !== "Dashboard" &&
-            (activePage === "Inventory" ? (
+            (activePage === "POS Billing" ? (
+              <POS />
+            ) : activePage === "Orders" ? (
+              <Orders />
+            ) : activePage === "Tables" ? (
+              <Tables />
+            ) : activePage === "Menu Management" ? (
+              <MenuModule />
+            ) : activePage === "Category Management" ? (
+              <Categories />
+            ) : activePage === "Kitchen Display" ? (
+              <Kitchen />
+            ) : activePage === "Inventory" ? (
               <Inventory />
             ) : activePage === "Purchases" ? (
               <Purchases />
@@ -1307,6 +1276,12 @@ function Dashboard() {
               <Customers />
             ) : activePage === "Staff" ? (
               <Staff />
+            ) : activePage === "Branches" ? (
+              <Branches />
+            ) : activePage === "Branch Settings" ? (
+              <BranchSettings />
+            ) : activePage === "Settings" ? (
+              <RestaurantProfile />
             ) : activePage === "Reports" ? (
               <Reports />
             ) : (
@@ -1322,8 +1297,7 @@ function Dashboard() {
                 <h1>{activePage}</h1>
 
                 <p>
-                  The {activePage} module will be developed and connected
-                  to your restaurant database in the next development stages.
+                  The {activePage} module is not available yet.
                 </p>
 
                 <button
