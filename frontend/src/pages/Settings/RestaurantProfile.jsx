@@ -10,7 +10,10 @@ import {
   Mail,
   ImagePlus,
   Upload,
-  X
+  X,
+  Landmark,
+  Smartphone,
+  Receipt
 } from "lucide-react";
 
 import api from "../../services/api";
@@ -31,7 +34,20 @@ const initialForm = {
   country_code: "IN",
   currency_code: "INR",
   timezone: "Asia/Kolkata",
-  locale: "en-IN"
+  locale: "en-IN",
+
+  bank_account_holder: "",
+  bank_name: "",
+  bank_account_number: "",
+  bank_ifsc_code: "",
+  bank_branch_name: "",
+
+  upi_id: "",
+  upi_payee_name: "",
+  upi_enabled: 0,
+
+  show_bank_details_on_invoice: 1,
+  show_upi_qr_on_invoice: 1
 };
 
 function RestaurantProfile() {
@@ -44,13 +60,11 @@ function RestaurantProfile() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
-  // Restaurant logo states
   const [logoPath, setLogoPath] = useState("");
   const [logoFile, setLogoFile] = useState(null);
   const [logoPreview, setLogoPreview] = useState("");
   const [uploadingLogo, setUploadingLogo] = useState(false);
 
-  // Load restaurant profile
   const fetchProfile = async () => {
     try {
       setLoading(true);
@@ -60,26 +74,45 @@ function RestaurantProfile() {
       const restaurant = response.data.restaurant;
 
       const profile = {
+        ...initialForm,
+
         legal_name: restaurant.legal_name || "",
         display_name: restaurant.display_name || "",
         email: restaurant.email || "",
         phone: restaurant.phone || "",
         gstin: restaurant.gstin || "",
+
         address_line1: restaurant.address_line1 || "",
         address_line2: restaurant.address_line2 || "",
         city: restaurant.city || "",
         state: restaurant.state || "",
         postal_code: restaurant.postal_code || "",
         website: restaurant.website || "",
+
         country_code: restaurant.country_code || "IN",
         currency_code: restaurant.currency_code || "INR",
         timezone: restaurant.timezone || "Asia/Kolkata",
-        locale: restaurant.locale || "en-IN"
+        locale: restaurant.locale || "en-IN",
+
+        bank_account_holder: restaurant.bank_account_holder || "",
+        bank_name: restaurant.bank_name || "",
+        bank_account_number: restaurant.bank_account_number || "",
+        bank_ifsc_code: restaurant.bank_ifsc_code || "",
+        bank_branch_name: restaurant.bank_branch_name || "",
+
+        upi_id: restaurant.upi_id || "",
+        upi_payee_name: restaurant.upi_payee_name || "",
+        upi_enabled: Number(restaurant.upi_enabled || 0),
+
+        show_bank_details_on_invoice:
+          Number(restaurant.show_bank_details_on_invoice ?? 1),
+
+        show_upi_qr_on_invoice:
+          Number(restaurant.show_upi_qr_on_invoice ?? 1)
       };
 
       setForm(profile);
       setOriginalForm(profile);
-
       setLogoPath(restaurant.logo_path || "");
     } catch (err) {
       setError(
@@ -95,7 +128,6 @@ function RestaurantProfile() {
     fetchProfile();
   }, []);
 
-  // Create and clean up local image preview
   useEffect(() => {
     if (!logoFile) {
       setLogoPreview("");
@@ -103,15 +135,11 @@ function RestaurantProfile() {
     }
 
     const previewUrl = URL.createObjectURL(logoFile);
-
     setLogoPreview(previewUrl);
 
-    return () => {
-      URL.revokeObjectURL(previewUrl);
-    };
+    return () => URL.revokeObjectURL(previewUrl);
   }, [logoFile]);
 
-  // Build the complete logo URL
   const getLogoUrl = (logo) => {
     if (!logo) return "";
 
@@ -121,27 +149,29 @@ function RestaurantProfile() {
     return new URL(logo, origin).toString();
   };
 
-  // Update form fields
   const handleChange = (event) => {
-    const { name, value } = event.target;
+    const { name, value, type, checked } = event.target;
 
     setForm((previous) => ({
       ...previous,
-      [name]: name === "gstin" ? value.toUpperCase() : value
+      [name]:
+        type === "checkbox"
+          ? (checked ? 1 : 0)
+          : name === "gstin" || name === "bank_ifsc_code"
+            ? value.toUpperCase()
+            : value
     }));
 
     setError("");
     setSuccess("");
   };
 
-  // Cancel profile changes
   const handleCancel = () => {
     setForm(originalForm);
     setError("");
     setSuccess("");
   };
 
-  // Save restaurant profile
   const handleSubmit = async (event) => {
     event.preventDefault();
 
@@ -150,7 +180,19 @@ function RestaurantProfile() {
       setError("");
       setSuccess("");
 
-      const response = await api.put("/restaurant/profile", form);
+      const payload = {
+        ...form,
+        upi_enabled: Number(form.upi_enabled),
+        show_bank_details_on_invoice:
+          Number(form.show_bank_details_on_invoice),
+        show_upi_qr_on_invoice:
+          Number(form.show_upi_qr_on_invoice)
+      };
+
+      const response = await api.put(
+        "/restaurant/profile",
+        payload
+      );
 
       setSuccess(
         response.data.message ||
@@ -168,7 +210,6 @@ function RestaurantProfile() {
     }
   };
 
-  // Select restaurant logo
   const handleLogoChange = (event) => {
     const file = event.target.files?.[0];
 
@@ -185,10 +226,13 @@ function RestaurantProfile() {
       event.target.value = "";
       return;
     }
-    const maxSize = 2 * 1024 * 1024; // 2 MB
+
+    const maxSize = 2 * 1024 * 1024;
 
     if (file.size > maxSize) {
-      setError(`Image is too large. Selected: ${(file.size / 1024).toFixed(2)} KB. Maximum allowed: 2048 KB.`);
+      setError(
+        `Image is too large. Maximum allowed: 2048 KB.`
+      );
       event.target.value = "";
       return;
     }
@@ -198,7 +242,6 @@ function RestaurantProfile() {
     setSuccess("");
   };
 
-  // Upload restaurant logo
   const handleLogoUpload = async () => {
     if (!logoFile) {
       setError("Please select a logo image first.");
@@ -211,7 +254,6 @@ function RestaurantProfile() {
       setSuccess("");
 
       const formData = new FormData();
-
       formData.append("logo", logoFile);
 
       const response = await api.post(
@@ -236,7 +278,6 @@ function RestaurantProfile() {
     }
   };
 
-  // Cancel logo selection
   const handleLogoCancel = () => {
     setLogoFile(null);
     setError("");
@@ -255,17 +296,14 @@ function RestaurantProfile() {
   return (
     <div className="settings-page">
 
-      {/* Page Heading */}
       <div className="settings-heading">
         <div>
           <span className="settings-eyebrow">
             RESTAURANT SETTINGS
           </span>
-
           <h1>Restaurant Profile</h1>
-
           <p>
-            Manage your restaurant information and business details.
+            Manage your restaurant information, banking and billing details.
           </p>
         </div>
 
@@ -274,29 +312,22 @@ function RestaurantProfile() {
         </div>
       </div>
 
-      {/* Notifications */}
       {error && (
-        <div className="settings-alert error">
-          {error}
-        </div>
+        <div className="settings-alert error">{error}</div>
       )}
 
       {success && (
-        <div className="settings-alert success">
-          {success}
-        </div>
+        <div className="settings-alert success">{success}</div>
       )}
 
       <form onSubmit={handleSubmit}>
 
         {/* BASIC INFORMATION */}
         <section className="settings-card">
-
           <div className="settings-card-heading">
             <div className="settings-section-icon">
               <Store size={20} />
             </div>
-
             <div>
               <h2>Basic Information</h2>
               <p>Your restaurant's official business details.</p>
@@ -304,10 +335,8 @@ function RestaurantProfile() {
           </div>
 
           <div className="settings-form-grid">
-
             <div className="settings-field">
               <label>Restaurant Display Name *</label>
-
               <input
                 name="display_name"
                 value={form.display_name}
@@ -320,7 +349,6 @@ function RestaurantProfile() {
 
             <div className="settings-field">
               <label>Legal Business Name *</label>
-
               <input
                 name="legal_name"
                 value={form.legal_name}
@@ -333,16 +361,14 @@ function RestaurantProfile() {
 
             <div className="settings-field">
               <label>Email Address</label>
-
               <div className="settings-input-icon">
                 <Mail size={17} />
-
                 <input
                   type="email"
                   name="email"
                   value={form.email}
                   onChange={handleChange}
-                  maxLength={150}
+                  maxLength={190}
                   placeholder="restaurant@example.com"
                 />
               </div>
@@ -350,10 +376,8 @@ function RestaurantProfile() {
 
             <div className="settings-field">
               <label>Phone Number</label>
-
               <div className="settings-input-icon">
                 <Phone size={17} />
-
                 <input
                   name="phone"
                   value={form.phone}
@@ -366,28 +390,20 @@ function RestaurantProfile() {
 
             <div className="settings-field">
               <label>GSTIN Number</label>
-
               <input
                 name="gstin"
                 value={form.gstin}
                 onChange={handleChange}
                 maxLength={15}
                 placeholder="Enter 15-character GSTIN"
-                style={{ textTransform: "uppercase" }}
               />
-
-              <small>
-                Enter your restaurant's GST registration number.
-                Leave empty if GST is not applicable.
-              </small>
+              <small>Leave empty if GST is not applicable.</small>
             </div>
 
             <div className="settings-field full-width">
               <label>Website</label>
-
               <div className="settings-input-icon">
                 <Globe size={17} />
-
                 <input
                   type="url"
                   name="website"
@@ -398,18 +414,15 @@ function RestaurantProfile() {
                 />
               </div>
             </div>
-
           </div>
         </section>
 
         {/* BUSINESS ADDRESS */}
         <section className="settings-card">
-
           <div className="settings-card-heading">
             <div className="settings-section-icon">
               <MapPin size={20} />
             </div>
-
             <div>
               <h2>Business Address</h2>
               <p>Enter your restaurant's location details.</p>
@@ -417,10 +430,8 @@ function RestaurantProfile() {
           </div>
 
           <div className="settings-form-grid">
-
             <div className="settings-field full-width">
               <label>Address Line 1</label>
-
               <input
                 name="address_line1"
                 value={form.address_line1}
@@ -432,7 +443,6 @@ function RestaurantProfile() {
 
             <div className="settings-field full-width">
               <label>Address Line 2</label>
-
               <input
                 name="address_line2"
                 value={form.address_line2}
@@ -444,7 +454,6 @@ function RestaurantProfile() {
 
             <div className="settings-field">
               <label>City</label>
-
               <input
                 name="city"
                 value={form.city}
@@ -456,7 +465,6 @@ function RestaurantProfile() {
 
             <div className="settings-field">
               <label>State</label>
-
               <input
                 name="state"
                 value={form.state}
@@ -468,7 +476,6 @@ function RestaurantProfile() {
 
             <div className="settings-field">
               <label>Postal Code</label>
-
               <input
                 name="postal_code"
                 value={form.postal_code}
@@ -477,30 +484,23 @@ function RestaurantProfile() {
                 placeholder="Enter postal code"
               />
             </div>
-
           </div>
         </section>
 
         {/* RESTAURANT LOGO */}
         <section className="settings-card">
-
           <div className="settings-card-heading">
             <div className="settings-section-icon">
               <ImagePlus size={20} />
             </div>
-
             <div>
               <h2>Restaurant Logo</h2>
-              <p>
-                Upload your restaurant logo for invoices and receipts.
-              </p>
+              <p>Upload your restaurant logo for invoices and receipts.</p>
             </div>
           </div>
 
           <div className="settings-form-grid">
-
             <div className="settings-field full-width">
-
               <label>Logo Image</label>
 
               <div
@@ -512,8 +512,6 @@ function RestaurantProfile() {
                   marginTop: "10px"
                 }}
               >
-
-                {/* Logo Preview */}
                 <div
                   style={{
                     width: "140px",
@@ -530,10 +528,7 @@ function RestaurantProfile() {
                 >
                   {(logoPreview || logoPath) ? (
                     <img
-                      src={
-                        logoPreview ||
-                        getLogoUrl(logoPath)
-                      }
+                      src={logoPreview || getLogoUrl(logoPath)}
                       alt="Restaurant logo"
                       style={{
                         maxWidth: "100%",
@@ -542,28 +537,14 @@ function RestaurantProfile() {
                       }}
                     />
                   ) : (
-                    <div
-                      style={{
-                        textAlign: "center",
-                        color: "#8b9a91"
-                      }}
-                    >
+                    <div style={{ textAlign: "center", color: "#8b9a91" }}>
                       <ImagePlus size={35} />
-
-                      <p style={{ fontSize: "12px" }}>
-                        No Logo
-                      </p>
+                      <p style={{ fontSize: "12px" }}>No Logo</p>
                     </div>
                   )}
                 </div>
 
-                {/* Upload Controls */}
-                <div
-                  style={{
-                    flex: 1,
-                    minWidth: "220px"
-                  }}
-                >
+                <div style={{ flex: 1, minWidth: "220px" }}>
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
@@ -571,24 +552,13 @@ function RestaurantProfile() {
                     disabled={uploadingLogo}
                   />
 
-                  <small
-                    style={{
-                      display: "block",
-                      marginTop: "10px",
-                      color: "#718078"
-                    }}
-                  >
+                  <small style={{ display: "block", marginTop: "10px" }}>
                     Supported formats: JPG, JPEG, PNG and WebP.
                     Maximum size: 2 MB.
                   </small>
 
                   {logoFile && (
-                    <p
-                      style={{
-                        marginTop: "10px",
-                        fontSize: "13px"
-                      }}
-                    >
+                    <p style={{ marginTop: "10px", fontSize: "13px" }}>
                       Selected: {logoFile.name}
                     </p>
                   )}
@@ -608,10 +578,7 @@ function RestaurantProfile() {
                       disabled={!logoFile || uploadingLogo}
                     >
                       <Upload size={17} />
-
-                      {uploadingLogo
-                        ? "Uploading..."
-                        : "Upload Logo"}
+                      {uploadingLogo ? "Uploading..." : "Upload Logo"}
                     </button>
 
                     {logoFile && (
@@ -626,85 +593,234 @@ function RestaurantProfile() {
                       </button>
                     )}
                   </div>
-
                 </div>
               </div>
             </div>
           </div>
         </section>
 
-        {/* REGIONAL SETTINGS */}
+        {/* BANK DETAILS */}
         <section className="settings-card">
-
           <div className="settings-card-heading">
             <div className="settings-section-icon">
-              <Globe size={20} />
+              <Landmark size={20} />
             </div>
-
             <div>
-              <h2>Regional Settings</h2>
-              <p>
-                Configure your restaurant's regional preferences.
-              </p>
+              <h2>Bank Account Details</h2>
+              <p>Bank information for invoices and customer payments.</p>
             </div>
           </div>
 
           <div className="settings-form-grid">
+            <div className="settings-field">
+              <label>Account Holder Name</label>
+              <input
+                name="bank_account_holder"
+                value={form.bank_account_holder}
+                onChange={handleChange}
+                maxLength={150}
+                placeholder="Account holder name"
+              />
+            </div>
 
             <div className="settings-field">
-              <label>Country Code</label>
+              <label>Bank Name</label>
+              <input
+                name="bank_name"
+                value={form.bank_name}
+                onChange={handleChange}
+                maxLength={150}
+                placeholder="Enter bank name"
+              />
+            </div>
 
+            <div className="settings-field">
+              <label>Account Number</label>
+              <input
+                type="text"
+                name="bank_account_number"
+                value={form.bank_account_number}
+                onChange={handleChange}
+                maxLength={50}
+                placeholder="Enter account number"
+                autoComplete="off"
+                inputMode="numeric"
+              />
+            </div>
+
+            <div className="settings-field">
+              <label>IFSC Code</label>
+              <input
+                name="bank_ifsc_code"
+                value={form.bank_ifsc_code}
+                onChange={handleChange}
+                maxLength={11}
+                placeholder="Example: SBIN0001234"
+              />
+            </div>
+
+            <div className="settings-field">
+              <label>Bank Branch</label>
+              <input
+                name="bank_branch_name"
+                value={form.bank_branch_name}
+                onChange={handleChange}
+                maxLength={150}
+                placeholder="Enter bank branch"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* UPI SETTINGS */}
+        <section className="settings-card">
+          <div className="settings-card-heading">
+            <div className="settings-section-icon">
+              <Smartphone size={20} />
+            </div>
+            <div>
+              <h2>UPI Payment Settings</h2>
+              <p>Configure your restaurant's UPI payment information.</p>
+            </div>
+          </div>
+
+          <div className="settings-form-grid">
+            <div className="settings-field">
+              <label>UPI ID / VPA</label>
+              <input
+                name="upi_id"
+                value={form.upi_id}
+                onChange={handleChange}
+                maxLength={150}
+                placeholder="restaurant@upi"
+              />
+            </div>
+
+            <div className="settings-field">
+              <label>UPI Payee Name</label>
+              <input
+                name="upi_payee_name"
+                value={form.upi_payee_name}
+                onChange={handleChange}
+                maxLength={150}
+                placeholder="Name displayed during payment"
+              />
+            </div>
+
+            <div className="settings-field full-width">
+              <label className="settings-checkbox-row">
+                <input
+                  type="checkbox"
+                  name="upi_enabled"
+                  checked={Boolean(form.upi_enabled)}
+                  onChange={handleChange}
+                />
+                Enable UPI payments in POS
+              </label>
+
+              <small>
+                Configure both UPI ID and payee name before enabling.
+              </small>
+            </div>
+          </div>
+        </section>
+
+        {/* INVOICE PREFERENCES */}
+        <section className="settings-card">
+          <div className="settings-card-heading">
+            <div className="settings-section-icon">
+              <Receipt size={20} />
+            </div>
+            <div>
+              <h2>Invoice Preferences</h2>
+              <p>Choose which payment details appear on printed bills.</p>
+            </div>
+          </div>
+
+          <div className="settings-form-grid">
+            <div className="settings-field full-width">
+              <label className="settings-checkbox-row">
+                <input
+                  type="checkbox"
+                  name="show_bank_details_on_invoice"
+                  checked={Boolean(form.show_bank_details_on_invoice)}
+                  onChange={handleChange}
+                />
+                Show bank account details on invoices
+              </label>
+            </div>
+
+            <div className="settings-field full-width">
+              <label className="settings-checkbox-row">
+                <input
+                  type="checkbox"
+                  name="show_upi_qr_on_invoice"
+                  checked={Boolean(form.show_upi_qr_on_invoice)}
+                  onChange={handleChange}
+                />
+                Show UPI QR code on invoices
+              </label>
+            </div>
+          </div>
+        </section>
+
+        {/* REGIONAL SETTINGS */}
+        <section className="settings-card">
+          <div className="settings-card-heading">
+            <div className="settings-section-icon">
+              <Globe size={20} />
+            </div>
+            <div>
+              <h2>Regional Settings</h2>
+              <p>Configure your restaurant's regional preferences.</p>
+            </div>
+          </div>
+
+          <div className="settings-form-grid">
+            <div className="settings-field">
+              <label>Country Code</label>
               <input
                 name="country_code"
                 value={form.country_code}
                 onChange={handleChange}
                 maxLength={2}
-                placeholder="IN"
               />
             </div>
 
             <div className="settings-field">
               <label>Currency Code</label>
-
               <input
                 name="currency_code"
                 value={form.currency_code}
                 onChange={handleChange}
                 maxLength={3}
-                placeholder="INR"
               />
             </div>
 
             <div className="settings-field">
               <label>Timezone</label>
-
               <input
                 name="timezone"
                 value={form.timezone}
                 onChange={handleChange}
-                maxLength={100}
-                placeholder="Asia/Kolkata"
+                maxLength={60}
               />
             </div>
 
             <div className="settings-field">
               <label>Language / Locale</label>
-
               <input
                 name="locale"
                 value={form.locale}
                 onChange={handleChange}
                 maxLength={20}
-                placeholder="en-IN"
               />
             </div>
-
           </div>
         </section>
 
         {/* FORM ACTIONS */}
         <div className="settings-actions">
-
           <button
             type="button"
             className="settings-cancel-btn"
@@ -721,10 +837,8 @@ function RestaurantProfile() {
             disabled={saving}
           >
             <Save size={17} />
-
             {saving ? "Saving..." : "Save Changes"}
           </button>
-
         </div>
 
       </form>

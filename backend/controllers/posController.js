@@ -767,3 +767,195 @@ exports.createOrder = async (req, res) => {
     }
   }
 };
+
+
+// ==========================================
+// GET ORDER INVOICE DETAILS
+// GET /api/pos/orders/:orderId/invoice
+// Read-only: does not create or update transactions.
+// ==========================================
+
+exports.getOrderInvoice = async (req, res) => {
+  try {
+    const userId = req.user.userId;
+    const orderId = Number(req.params.orderId);
+
+    if (!Number.isSafeInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid order ID."
+      });
+    }
+
+    // Verify active restaurant membership
+    const [memberships] = await db.execute(
+      `SELECT restaurant_id, branch_id, role
+       FROM restaurant_memberships
+       WHERE user_id = ?
+         AND status = 'active'
+       ORDER BY id ASC
+       LIMIT 1`,
+      [userId]
+    );
+
+    if (memberships.length === 0) {
+      return res.status(403).json({
+        success: false,
+        message: "Active restaurant membership not found."
+      });
+    }
+
+    const membership = memberships[0];
+
+    const allowedRoles = ["owner", "admin", "manager", "cashier"];
+
+    if (!allowedRoles.includes(membership.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have permission to view invoices."
+      });
+    }
+
+    // Load the original order and restaurant/branch details
+    let orderQuery = `
+      SELECT
+        o.*,
+        dt.table_number,
+
+        r.legal_name,
+        r.display_name,
+        r.email AS restaurant_email,
+        r.phone AS restaurant_phone,
+        r.address_line1,
+        r.address_line2,
+        r.city AS restaurant_city,
+        r.state AS restaurant_state,
+        r.postal_code AS restaurant_postal_code,
+        r.gstin,
+        r.logo_path,
+
+        b.branch_code,
+        b.branch_name,
+        b.address AS branch_address,
+        b.city AS branch_city,
+        b.state AS branch_state,
+        b.postal_code AS branch_postal_code,
+        b.phone AS branch_phone
+
+      FROM orders o
+
+      INNER JOIN restaurants r
+        ON r.id = o.restaurant_id
+
+      INNER JOIN branches b
+        ON b.id = o.branch_id
+        AND b.restaurant_id = o.restaurant_id
+
+      LEFT JOIN dining_tables dt
+        ON dt.id = o.table_id
+        AND dt.restaurant_id = o.restaurant_id
+        AND dt.branch_id = o.branch_id
+
+      WHERE o.id = ?
+        AND o.restaurant_id = ?
+    `;
+
+    const orderParams = [
+      orderId,
+      membership.restaurant_id
+    ];
+
+    // Branch-assigned users can only view their own branch
+    if (membership.branch_id !== null) {
+      orderQuery += " AND o.branch_id = ?";
+      orderParams.push(membership.branch_id);
+    }
+
+    orderQuery += " LIMIT 1";
+
+    const [orders] = await db.execute(
+      orderQuery,
+      orderParams
+    );
+
+    if (orders.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Order not found or you do not have access."
+      });
+    }
+
+    const order = orders[0];
+
+    // Load saved order items
+    const [items] = await db.execute(
+      `SELECT
+         id,
+         item_name,
+         food_type,
+         quantity,
+         unit_price,
+         gst_rate,
+         discount_amount,
+         taxable_amount,
+         tax_amount,
+         line_total,
+         item_notes
+       FROM order_items
+       WHERE order_id = ?
+         AND restaurant_id = ?
+         AND branch_id = ?
+       ORDER BY id ASC`,
+      [
+        orderId,
+        membership.restaurant_id,
+        order.branch_id
+      ]
+    );
+
+    // Load saved payment records
+    const [payments] = await db.execute(
+      `SELECT
+         id,
+         payment_method,
+         payment_status,
+         amount,
+         transaction_reference,
+         payment_notes,
+         paid_at
+       FROM order_payments
+       WHERE order_id = ?
+         AND restaurant_id = ?
+         AND branch_id = ?
+       ORDER BY id ASC`,
+      [
+        orderId,
+        membership.restaurant_id,
+        order.branch_id
+      ]
+    );
+
+    return res.status(200).json({
+      success: true,
+      invoice: {
+        ...order,
+
+        // Existing orders may have a NULL invoice_number.
+        // Use the existing order number as the display reference.
+        display_number:
+          order.invoice_number || order.order_number,
+
+        items,
+        payments
+      }
+    });
+
+  } catch (error) {
+    console.error("Get order invoice error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to load invoice details."
+    });
+  }
+};

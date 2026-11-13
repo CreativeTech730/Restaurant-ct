@@ -65,6 +65,9 @@ function POS() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [completedOrder, setCompletedOrder] = useState(null);
+  const [invoiceData, setInvoiceData] = useState(null);
+  const [invoiceLoading, setInvoiceLoading] = useState(false);
+  const [invoiceError, setInvoiceError] = useState("");
 
   // Load available branches
   const loadBranches = async () => {
@@ -273,6 +276,12 @@ function POS() {
     Math.round((subtotal - discountAmount + taxAmount) * 100) / 100
   );
 
+  // Keep the payment input synchronized with the current cart total.
+  // When the cart or discount changes, default to the full amount due.
+  useEffect(() => {
+    setPaymentAmount(grandTotal > 0 ? grandTotal.toFixed(2) : "");
+  }, [grandTotal]);
+
   const itemCount = cart.reduce(
     (total, item) => total + item.quantity,
     0
@@ -385,6 +394,41 @@ function POS() {
         ...createdOrder,
         table_number: selectedTable?.table_number || null,
       });
+
+      // Read the saved invoice without creating another order or payment.
+      const orderId = createdOrder.id || createdOrder.order?.id;
+
+      setInvoiceData(null);
+      setInvoiceError("");
+
+      if (orderId) {
+        setInvoiceLoading(true);
+
+        try {
+          const invoiceResponse = await api.get(
+            `/pos/orders/${orderId}/invoice`
+          );
+
+          if (invoiceResponse.data?.success && invoiceResponse.data?.invoice) {
+            setInvoiceData(invoiceResponse.data.invoice);
+          } else {
+            setInvoiceError("Unable to load invoice details.");
+          }
+        } catch (invoiceErr) {
+          console.error("Invoice loading error:", invoiceErr);
+          setInvoiceError(
+            invoiceErr.response?.data?.message ||
+              "Order was created, but invoice details could not be loaded."
+          );
+        } finally {
+          setInvoiceLoading(false);
+        }
+      } else {
+        setInvoiceError(
+          "Order was created, but its ID was not returned by the server."
+        );
+      }
+
       setSuccess("Order created successfully.");
       setCart([]);
       setSelectedTableId("");
@@ -856,7 +900,7 @@ function POS() {
             />
 
             <p className="pos-payment-hint">
-              Leave empty to record the full amount.
+              Amount need to pay.
             </p>
           </div>
 
@@ -905,6 +949,20 @@ function POS() {
             <h2>Order created!</h2>
             <p>Your order has been saved successfully.</p>
 
+            {invoiceLoading && (
+              <p className="pos-invoice-status">Loading invoice details...</p>
+            )}
+
+            {invoiceError && (
+              <p className="pos-invoice-error">{invoiceError}</p>
+            )}
+
+            {invoiceData && (
+              <p className="pos-invoice-status">
+                Invoice details loaded successfully.
+              </p>
+            )}
+
             <div className="pos-receipt-preview">
               <span>Order number</span>
               <strong>{orderNumber}</strong>
@@ -923,7 +981,13 @@ function POS() {
               )}
 
               <span>Grand total</span>
-              <strong>{formatCurrency(grandTotal)}</strong>
+              <strong>
+                {formatCurrency(
+                  invoiceData?.grand_total ??
+                  completedOrder?.grand_total ??
+                  grandTotal
+                )}
+              </strong>
             </div>
 
             <div className="pos-modal-actions">
