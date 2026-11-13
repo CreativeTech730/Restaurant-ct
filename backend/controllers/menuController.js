@@ -1,7 +1,38 @@
 
 const db = require("../config/db");
+const fs = require("fs");
+const path = require("path");
 
-// Get the restaurant membership of the logged-in user
+// ==========================================
+// MENU IMAGE HELPER
+// ==========================================
+
+function deleteMenuImage(imagePath) {
+  if (!imagePath || !imagePath.startsWith("/uploads/menu-items/")) {
+    return;
+  }
+
+  const filename = path.basename(imagePath);
+
+  const filePath = path.join(
+    __dirname,
+    "..",
+    "uploads",
+    "menu-items",
+    filename
+  );
+
+  fs.unlink(filePath, (error) => {
+    if (error && error.code !== "ENOENT") {
+      console.error("Menu image deletion error:", error);
+    }
+  });
+}
+
+// ==========================================
+// COMMON HELPERS
+// ==========================================
+
 async function getMembership(userId) {
   const [rows] = await db.execute(
     `SELECT restaurant_id, role
@@ -16,7 +47,6 @@ async function getMembership(userId) {
   return rows[0] || null;
 }
 
-// Check whether the category belongs to this restaurant
 async function validateCategory(categoryId, restaurantId) {
   if (
     categoryId === null ||
@@ -35,7 +65,6 @@ async function validateCategory(categoryId, restaurantId) {
   return rows.length > 0;
 }
 
-// Normalize and validate food type
 function normalizeFoodType(foodType, defaultValue = "VEG") {
   const normalized = (foodType || defaultValue)
     .trim()
@@ -240,7 +269,7 @@ exports.updateCategory = async (req, res) => {
     if (error.code === "ER_DUP_ENTRY") {
       return res.status(409).json({
         success: false,
-        message: "This category name already exists"
+        message: "This category already exists"
       });
     }
 
@@ -360,7 +389,11 @@ exports.getMenuItems = async (req, res) => {
   }
 };
 
+// ==========================================
+// CREATE MENU ITEM
 // POST /api/menu/items
+// ==========================================
+
 exports.createMenuItem = async (req, res) => {
   try {
     const membership = await getMembership(req.user.userId);
@@ -405,7 +438,6 @@ exports.createMenuItem = async (req, res) => {
       });
     }
 
-    // Accept VEG, NON_VEG and EGG regardless of letter case.
     const normalizedFoodType = normalizeFoodType(food_type);
 
     if (!normalizedFoodType) {
@@ -450,6 +482,10 @@ exports.createMenuItem = async (req, res) => {
       });
     }
 
+    const imagePath = req.file
+      ? `/uploads/menu-items/${req.file.filename}`
+      : null;
+
     const [result] = await db.execute(
       `INSERT INTO menu_items (
           restaurant_id,
@@ -457,19 +493,21 @@ exports.createMenuItem = async (req, res) => {
           item_name,
           item_code,
           description,
+          image_path,
           food_type,
           price,
           gst_rate,
           preparation_time_minutes,
           display_order
        )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         membership.restaurant_id,
         category_id || null,
         item_name.trim(),
         item_code || null,
         description || null,
+        imagePath,
         normalizedFoodType,
         itemPrice.toFixed(2),
         gstRate.toFixed(2),
@@ -504,7 +542,11 @@ exports.createMenuItem = async (req, res) => {
   }
 };
 
+// ==========================================
+// UPDATE MENU ITEM
 // PUT /api/menu/items/:id
+// ==========================================
+
 exports.updateMenuItem = async (req, res) => {
   try {
     const membership = await getMembership(req.user.userId);
@@ -534,7 +576,8 @@ exports.updateMenuItem = async (req, res) => {
       preparation_time_minutes,
       display_order,
       is_available,
-      is_active
+      is_active,
+      remove_image
     } = req.body;
 
     if (!item_name || !item_name.trim()) {
@@ -544,7 +587,6 @@ exports.updateMenuItem = async (req, res) => {
       });
     }
 
-    // Accept lowercase and uppercase food type values.
     const normalizedFoodType = normalizeFoodType(food_type, "");
 
     if (!normalizedFoodType) {
@@ -589,12 +631,39 @@ exports.updateMenuItem = async (req, res) => {
       });
     }
 
-    const [result] = await db.execute(
+    // Get the current image and confirm the item belongs to this restaurant.
+    const [existingRows] = await db.execute(
+      `SELECT image_path
+       FROM menu_items
+       WHERE id = ? AND restaurant_id = ?`,
+      [req.params.id, membership.restaurant_id]
+    );
+
+    if (existingRows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Menu item not found"
+      });
+    }
+
+    const oldImagePath = existingRows[0].image_path;
+
+    // Keep the old image unless a new one is uploaded or removal is requested.
+    let imagePath = oldImagePath;
+
+    if (req.file) {
+      imagePath = `/uploads/menu-items/${req.file.filename}`;
+    } else if (remove_image === "true") {
+      imagePath = null;
+    }
+
+    await db.execute(
       `UPDATE menu_items
        SET category_id = ?,
            item_name = ?,
            item_code = ?,
            description = ?,
+           image_path = ?,
            food_type = ?,
            price = ?,
            gst_rate = ?,
@@ -608,6 +677,7 @@ exports.updateMenuItem = async (req, res) => {
         item_name.trim(),
         item_code || null,
         description || null,
+        imagePath,
         normalizedFoodType,
         itemPrice.toFixed(2),
         gstRate.toFixed(2),
@@ -624,11 +694,9 @@ exports.updateMenuItem = async (req, res) => {
       ]
     );
 
-    if (result.affectedRows === 0) {
-      return res.status(404).json({
-        success: false,
-        message: "Menu item not found"
-      });
+    // Delete the old file only after the database update succeeds.
+    if (oldImagePath && oldImagePath !== imagePath) {
+      deleteMenuImage(oldImagePath);
     }
 
     return res.json({
@@ -652,7 +720,11 @@ exports.updateMenuItem = async (req, res) => {
   }
 };
 
+// ==========================================
+// DELETE MENU ITEM
 // DELETE /api/menu/items/:id
+// ==========================================
+
 exports.deleteMenuItem = async (req, res) => {
   try {
     const membership = await getMembership(req.user.userId);
@@ -671,6 +743,23 @@ exports.deleteMenuItem = async (req, res) => {
       });
     }
 
+    // Get the image before deleting the menu item.
+    const [existingRows] = await db.execute(
+      `SELECT image_path
+       FROM menu_items
+       WHERE id = ? AND restaurant_id = ?`,
+      [req.params.id, membership.restaurant_id]
+    );
+
+    if (existingRows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Menu item not found"
+      });
+    }
+
+    const oldImagePath = existingRows[0].image_path;
+
     const [result] = await db.execute(
       `DELETE FROM menu_items
        WHERE id = ? AND restaurant_id = ?`,
@@ -683,6 +772,9 @@ exports.deleteMenuItem = async (req, res) => {
         message: "Menu item not found"
       });
     }
+
+    // Remove the image file after successful deletion.
+    deleteMenuImage(oldImagePath);
 
     return res.json({
       success: true,

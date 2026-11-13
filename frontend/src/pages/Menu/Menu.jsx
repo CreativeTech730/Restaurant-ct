@@ -9,7 +9,9 @@ import {
   X,
   Leaf,
   Egg,
-  RefreshCw
+  RefreshCw,
+  ImagePlus,
+  Upload
 } from "lucide-react";
 import api from "../../services/api";
 import "./Menu.css";
@@ -21,6 +23,14 @@ const initialForm = {
   food_type: "VEG",
   price: "",
   gst_rate: "5"
+};
+
+const API_ORIGIN = (api.defaults.baseURL || "")
+  .replace(/\/api\/?$/, "");
+
+const getImageUrl = (imagePath) => {
+  if (!imagePath) return "";
+  return `${API_ORIGIN}${imagePath}`;
 };
 
 const formatCurrency = (amount) =>
@@ -48,6 +58,20 @@ export default function Menu() {
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(initialForm);
+
+  // Image states
+  const [imageFile, setImageFile] = useState(null);
+  const [imagePreview, setImagePreview] = useState("");
+  const [removeImage, setRemoveImage] = useState(false);
+
+  // Release temporary preview URLs when they are replaced or cleared.
+  useEffect(() => {
+    return () => {
+      if (imagePreview?.startsWith("blob:")) {
+        URL.revokeObjectURL(imagePreview);
+      }
+    };
+  }, [imagePreview]);
 
   const loadMenu = async () => {
     setLoading(true);
@@ -92,12 +116,19 @@ export default function Menu() {
     });
   }, [items, search, activeCategory, foodFilter]);
 
+  const resetImageState = () => {
+    setImageFile(null);
+    setImagePreview("");
+    setRemoveImage(false);
+  };
+
   const openAddModal = () => {
     setEditingId(null);
     setForm({
       ...initialForm,
       category_id: categories[0]?.id || ""
     });
+    resetImageState();
     setError("");
     setSuccess("");
     setShowModal(true);
@@ -113,6 +144,11 @@ export default function Menu() {
       price: item.price ?? "",
       gst_rate: item.gst_rate ?? "0"
     });
+
+    setImageFile(null);
+    setImagePreview(item.image_path ? getImageUrl(item.image_path) : "");
+    setRemoveImage(false);
+
     setError("");
     setSuccess("");
     setShowModal(true);
@@ -123,6 +159,43 @@ export default function Menu() {
     setForm((previous) => ({ ...previous, [name]: value }));
   };
 
+  const handleImageChange = (event) => {
+    const file = event.target.files?.[0];
+
+    if (!file) return;
+
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+
+    if (!allowedTypes.includes(file.type)) {
+      setError("Only JPG, PNG and WebP images are allowed.");
+      event.target.value = "";
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setError("Image size must not exceed 5 MB.");
+      event.target.value = "";
+      return;
+    }
+
+    setError("");
+    setImageFile(file);
+    setImagePreview(URL.createObjectURL(file));
+    setRemoveImage(false);
+  };
+
+  const handleRemoveImage = () => {
+    setImageFile(null);
+    setImagePreview("");
+    setRemoveImage(true);
+
+    const fileInput = document.getElementById("menu-item-image");
+
+    if (fileInput) {
+      fileInput.value = "";
+    }
+  };
+
   const handleSubmit = async (event) => {
     event.preventDefault();
     setSaving(true);
@@ -130,13 +203,22 @@ export default function Menu() {
     setSuccess("");
 
     try {
-      const payload = {
-        ...form,
-        category_id: Number(form.category_id),
-        price: Number(form.price),
-        gst_rate: Number(form.gst_rate),
-        food_type: form.food_type
-      };
+      const payload = new FormData();
+
+      payload.append("category_id", form.category_id);
+      payload.append("item_name", form.item_name);
+      payload.append("description", form.description);
+      payload.append("food_type", form.food_type);
+      payload.append("price", form.price);
+      payload.append("gst_rate", form.gst_rate);
+
+      if (imageFile) {
+        payload.append("image", imageFile);
+      }
+
+      if (editingId && removeImage) {
+        payload.append("remove_image", "true");
+      }
 
       if (editingId) {
         await api.put(`/menu/items/${editingId}`, payload);
@@ -148,6 +230,8 @@ export default function Menu() {
 
       setShowModal(false);
       setForm(initialForm);
+      resetImageState();
+
       await loadMenu();
     } catch (err) {
       setError(
@@ -178,6 +262,15 @@ export default function Menu() {
     }
   };
 
+  const closeModal = () => {
+    if (saving) return;
+
+    setShowModal(false);
+    setForm(initialForm);
+    resetImageState();
+    setError("");
+  };
+
   const foodLabel = (type) => {
     if (type === "NON_VEG") return "Non-Veg";
     if (type === "EGG") return "Egg";
@@ -185,8 +278,12 @@ export default function Menu() {
   };
 
   const totalItems = items.length;
-  const activeItems = items.filter((item) => Number(item.is_active) === 1).length;
-  const vegItems = items.filter((item) => item.food_type === "VEG").length;
+  const activeItems = items.filter(
+    (item) => Number(item.is_active) === 1
+  ).length;
+  const vegItems = items.filter(
+    (item) => item.food_type === "VEG"
+  ).length;
 
   return (
     <div className="menu-page">
@@ -202,6 +299,7 @@ export default function Menu() {
             <RefreshCw size={17} />
             Refresh
           </button>
+
           <button className="menu-add-btn" onClick={openAddModal}>
             <Plus size={18} />
             Add Menu Item
@@ -223,16 +321,19 @@ export default function Menu() {
           <strong>{totalItems}</strong>
           <Utensils size={22} />
         </div>
+
         <div className="menu-stat-card">
           <span>Active Items</span>
           <strong>{activeItems}</strong>
           <span className="menu-stat-dot active-dot" />
         </div>
+
         <div className="menu-stat-card">
           <span>Veg Items</span>
           <strong>{vegItems}</strong>
           <Leaf size={22} />
         </div>
+
         <div className="menu-stat-card">
           <span>Categories</span>
           <strong>{categories.length}</strong>
@@ -275,7 +376,9 @@ export default function Menu() {
           <button
             key={category.id}
             className={
-              String(activeCategory) === String(category.id) ? "selected" : ""
+              String(activeCategory) === String(category.id)
+                ? "selected"
+                : ""
             }
             onClick={() => setActiveCategory(String(category.id))}
           >
@@ -291,6 +394,7 @@ export default function Menu() {
           <Utensils size={38} />
           <h3>No menu items found</h3>
           <p>Add a menu item or change your search filters.</p>
+
           <button className="menu-add-btn" onClick={openAddModal}>
             <Plus size={17} />
             Add Menu Item
@@ -300,39 +404,62 @@ export default function Menu() {
         <div className="menu-item-grid">
           {filteredItems.map((item) => (
             <article className="menu-item-card" key={item.id}>
-              <div className="menu-item-card-top">
-                <span className={`food-indicator ${item.food_type?.toLowerCase()}`}>
-                  <span />
-                  {foodLabel(item.food_type)}
-                </span>
+              {item.image_path ? (
+                <div className="menu-card-image">
+                  <img
+                    src={getImageUrl(item.image_path)}
+                    alt={item.item_name}
+                    onError={(event) => {
+                      event.currentTarget.style.display = "none";
+                    }}
+                  />
+                </div>
+              ) : (
+                <div className="menu-card-image menu-card-image-empty">
+                  <Utensils size={36} />
+                  <span>No image available</span>
+                </div>
+              )}
 
-                <span className="menu-item-category">
-                  {item.category_name || "Uncategorized"}
-                </span>
-              </div>
+              <div className="menu-item-card-content">
+                <div className="menu-item-card-top">
+                  <span
+                    className={`food-indicator ${item.food_type?.toLowerCase()}`}
+                  >
+                    <span />
+                    {foodLabel(item.food_type)}
+                  </span>
 
-              <h3>{item.item_name}</h3>
-              <p className="menu-item-description">
-                {item.description || "No description added."}
-              </p>
+                  <span className="menu-item-category">
+                    {item.category_name || "Uncategorized"}
+                  </span>
+                </div>
 
-              <div className="menu-item-price-row">
-                <strong>{formatCurrency(item.price)}</strong>
-                <span>GST {Number(item.gst_rate || 0)}%</span>
-              </div>
+                <h3>{item.item_name}</h3>
 
-              <div className="menu-item-actions">
-                <button onClick={() => openEditModal(item)}>
-                  <Pencil size={15} />
-                  Edit
-                </button>
-                <button
-                  className="delete-action"
-                  onClick={() => handleDelete(item)}
-                >
-                  <Trash2 size={15} />
-                  Delete
-                </button>
+                <p className="menu-item-description">
+                  {item.description || "No description added."}
+                </p>
+
+                <div className="menu-item-price-row">
+                  <strong>{formatCurrency(item.price)}</strong>
+                  <span>GST {Number(item.gst_rate || 0)}%</span>
+                </div>
+
+                <div className="menu-item-actions">
+                  <button onClick={() => openEditModal(item)}>
+                    <Pencil size={15} />
+                    Edit
+                  </button>
+
+                  <button
+                    className="delete-action"
+                    onClick={() => handleDelete(item)}
+                  >
+                    <Trash2 size={15} />
+                    Delete
+                  </button>
+                </div>
               </div>
             </article>
           ))}
@@ -343,7 +470,7 @@ export default function Menu() {
         <div
           className="menu-modal-backdrop"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setShowModal(false);
+            if (event.target === event.currentTarget) closeModal();
           }}
         >
           <div className="menu-modal">
@@ -352,16 +479,20 @@ export default function Menu() {
                 <h2>{editingId ? "Edit Menu Item" : "Add Menu Item"}</h2>
                 <p>Enter the dish details and pricing.</p>
               </div>
+
               <button
+                type="button"
                 className="menu-modal-close"
-                onClick={() => setShowModal(false)}
+                onClick={closeModal}
                 aria-label="Close"
               >
                 <X size={20} />
               </button>
             </div>
 
-            {error && <div className="menu-alert menu-alert-error">{error}</div>}
+            {error && (
+              <div className="menu-alert menu-alert-error">{error}</div>
+            )}
 
             <form onSubmit={handleSubmit}>
               <label>
@@ -385,6 +516,7 @@ export default function Menu() {
                   required
                 >
                   <option value="">Select category</option>
+
                   {categories.map((category) => (
                     <option key={category.id} value={category.id}>
                       {category.category_name}
@@ -403,6 +535,47 @@ export default function Menu() {
                   rows={3}
                 />
               </label>
+
+              {/* Food image upload */}
+              <div className="menu-image-upload-section">
+                <span className="menu-image-label">Food Image</span>
+
+                {imagePreview ? (
+                  <div className="menu-image-preview">
+                    <img src={imagePreview} alt="Food preview" />
+
+                    <button
+                      type="button"
+                      className="menu-image-remove-btn"
+                      onClick={handleRemoveImage}
+                    >
+                      <Trash2 size={15} />
+                      Remove Image
+                    </button>
+                  </div>
+                ) : (
+                  <label
+                    htmlFor="menu-item-image"
+                    className="menu-image-upload-box"
+                  >
+                    <ImagePlus size={30} />
+                    <strong>Upload food image</strong>
+                    <span>JPG, PNG or WebP · Maximum 5 MB</span>
+                    <span className="menu-image-upload-action">
+                      <Upload size={15} />
+                      Choose Image
+                    </span>
+                  </label>
+                )}
+
+                <input
+                  id="menu-item-image"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handleImageChange}
+                  hidden
+                />
+              </div>
 
               <div className="menu-form-row">
                 <label>
@@ -451,11 +624,12 @@ export default function Menu() {
                 <button
                   type="button"
                   className="menu-cancel-btn"
-                  onClick={() => setShowModal(false)}
+                  onClick={closeModal}
                   disabled={saving}
                 >
                   Cancel
                 </button>
+
                 <button
                   type="submit"
                   className="menu-add-btn"
