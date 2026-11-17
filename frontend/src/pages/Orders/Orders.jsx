@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Search,
   RefreshCw,
@@ -12,9 +12,11 @@ import {
   X,
   CalendarDays,
   Receipt,
-  CreditCard
+  CreditCard,
 } from "lucide-react";
+
 import api from "../../services/api";
+import InvoicePrint from "./InvoicePrint";
 import "./Orders.css";
 
 const statuses = [
@@ -24,29 +26,33 @@ const statuses = [
   "PREPARING",
   "READY",
   "COMPLETED",
-  "CANCELLED"
+  "CANCELLED",
 ];
 
 const formatCurrency = (amount) =>
   new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
-    minimumFractionDigits: 2
+    minimumFractionDigits: 2,
   }).format(Number(amount) || 0);
 
 const formatDate = (value) => {
   if (!value) return "—";
+
   const date = new Date(value);
+
   return Number.isNaN(date.getTime())
     ? "—"
     : date.toLocaleString("en-IN", {
         dateStyle: "medium",
-        timeStyle: "short"
+        timeStyle: "short",
       });
 };
 
 const statusClass = (status) =>
-  String(status || "").toLowerCase().replaceAll("_", "-");
+  String(status || "")
+    .toLowerCase()
+    .replaceAll("_", "-");
 
 function getArray(response, key) {
   const value = response?.data?.[key];
@@ -67,10 +73,12 @@ export default function Orders() {
   const [to, setTo] = useState("");
 
   const [selectedOrder, setSelectedOrder] = useState(null);
+  const [showInvoice, setShowInvoice] = useState(false);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [updatingId, setUpdatingId] = useState(null);
 
-  const loadOrders = async () => {
+  // LOAD ORDERS
+  const loadOrders = useCallback(async () => {
     setLoading(true);
     setError("");
 
@@ -84,42 +92,52 @@ export default function Orders() {
       if (to) params.to = to;
 
       const response = await api.get("/orders", { params });
+
       setOrders(getArray(response, "orders"));
     } catch (err) {
       setError(
         err.response?.data?.message ||
-        "Unable to load orders. Please try again."
+          "Unable to load orders. Please try again."
       );
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    loadOrders();
   }, [search, status, branchId, from, to]);
 
+  // AUTOMATICALLY LOAD WHEN FILTERS CHANGE
+  useEffect(() => {
+    loadOrders();
+  }, [loadOrders]);
+
+  // LOAD ORDER DETAILS
   const loadOrderDetails = async (orderId) => {
     setDetailsLoading(true);
     setSelectedOrder(null);
     setError("");
 
     try {
-      const response = await api.get(`/orders/${orderId}`);
-      setSelectedOrder(response.data.order);
+      const response = await api.get(
+        `/pos/orders/${orderId}/invoice`
+      );
+
+      setSelectedOrder(response.data.invoice);
     } catch (err) {
       setError(
         err.response?.data?.message ||
-        "Unable to load order details."
+          "Unable to load invoice details."
       );
     } finally {
       setDetailsLoading(false);
     }
   };
 
+  // UPDATE ORDER STATUS
   const updateStatus = async (order, nextStatus) => {
     const confirmed = window.confirm(
-      `Change order ${order.order_number} to ${nextStatus.replaceAll("_", " ")}?`
+      `Change order ${order.order_number} to ${nextStatus.replaceAll(
+        "_",
+        " "
+      )}?`
     );
 
     if (!confirmed) return;
@@ -130,10 +148,12 @@ export default function Orders() {
 
     try {
       await api.patch(`/orders/${order.id}/status`, {
-        order_status: nextStatus
+        order_status: nextStatus,
       });
 
-      setSuccess(`Order ${order.order_number} updated successfully.`);
+      setSuccess(
+        `Order ${order.order_number} updated successfully.`
+      );
 
       await loadOrders();
 
@@ -143,18 +163,20 @@ export default function Orders() {
     } catch (err) {
       setError(
         err.response?.data?.message ||
-        "Unable to update order status."
+          "Unable to update order status."
       );
     } finally {
       setUpdatingId(null);
     }
   };
 
+  // SEARCH
   const handleSearch = (event) => {
     event.preventDefault();
     setSearch(searchInput);
   };
 
+  // RESET FILTERS
   const resetFilters = () => {
     setSearchInput("");
     setSearch("");
@@ -164,43 +186,64 @@ export default function Orders() {
     setTo("");
   };
 
+  // ORDER STATISTICS
   const totalOrders = orders.length;
+
   const preparingOrders = orders.filter(
     (order) => order.order_status === "PREPARING"
   ).length;
+
   const readyOrders = orders.filter(
     (order) => order.order_status === "READY"
   ).length;
+
   const completedOrders = orders.filter(
     (order) => order.order_status === "COMPLETED"
   ).length;
 
+  // NEXT STATUS
   const nextStatus = {
     DRAFT: "PLACED",
     PLACED: "PREPARING",
     PREPARING: "READY",
-    READY: "COMPLETED"
+    READY: "COMPLETED",
   };
 
   return (
     <div className="orders-page">
+
+      {/* PAGE HEADER */}
       <div className="orders-heading">
         <div className="orders-heading-left">
           <div>
-          <span className="orders-eyebrow">RESTAURANT MANAGEMENT</span>
-          <h1>Orders Management</h1>
-          <p>Track orders, view billing details and manage order progress.</p>
+            <span className="orders-eyebrow">
+              RESTAURANT MANAGEMENT
+            </span>
+
+            <h1>Orders Management</h1>
+
+            <p>
+              Track orders, view billing details and manage
+              order progress.
+            </p>
           </div>
         </div>
 
-        <button className="orders-refresh-btn" onClick={loadOrders}>
+        <button
+          className="orders-refresh-btn"
+          onClick={loadOrders}
+          disabled={loading}
+        >
           <RefreshCw size={17} />
-          Refresh
+          {loading ? "Refreshing..." : "Refresh"}
         </button>
       </div>
 
+      {/* ALERTS */}
       {error && (
-        <div className="orders-alert orders-alert-error">{error}</div>
+        <div className="orders-alert orders-alert-error">
+          {error}
+        </div>
       )}
 
       {success && (
@@ -209,11 +252,14 @@ export default function Orders() {
         </div>
       )}
 
+      {/* STATISTICS */}
       <div className="orders-stats">
+
         <div className="orders-stat-card">
           <div className="orders-stat-icon purple">
             <ShoppingBag size={21} />
           </div>
+
           <div>
             <span>Total Orders</span>
             <strong>{totalOrders}</strong>
@@ -224,6 +270,7 @@ export default function Orders() {
           <div className="orders-stat-icon orange">
             <ChefHat size={21} />
           </div>
+
           <div>
             <span>Preparing</span>
             <strong>{preparingOrders}</strong>
@@ -234,6 +281,7 @@ export default function Orders() {
           <div className="orders-stat-icon blue">
             <Clock size={21} />
           </div>
+
           <div>
             <span>Ready</span>
             <strong>{readyOrders}</strong>
@@ -244,69 +292,108 @@ export default function Orders() {
           <div className="orders-stat-icon green">
             <CheckCircle2 size={21} />
           </div>
+
           <div>
             <span>Completed</span>
             <strong>{completedOrders}</strong>
           </div>
         </div>
+
       </div>
 
+      {/* FILTER PANEL */}
       <div className="orders-filter-panel">
-        <form className="orders-search" onSubmit={handleSearch}>
+
+        <form
+          className="orders-search"
+          onSubmit={handleSearch}
+        >
           <Search size={18} />
+
           <input
             type="search"
             placeholder="Search order number, customer or phone..."
             value={searchInput}
-            onChange={(event) => setSearchInput(event.target.value)}
+            onChange={(event) =>
+              setSearchInput(event.target.value)
+            }
           />
-          <button type="submit">Search</button>
+
+          <button type="submit">
+            Search
+          </button>
         </form>
 
         <div className="orders-filter-row">
+
+          {/* STATUS FILTER */}
           <label>
             Order Status
+
             <select
               value={status}
-              onChange={(event) => setStatus(event.target.value)}
+              onChange={(event) =>
+                setStatus(event.target.value)
+              }
             >
               {statuses.map((item) => (
                 <option key={item} value={item}>
-                  {item === "ALL" ? "All Statuses" : item.replaceAll("_", " ")}
+                  {item === "ALL"
+                    ? "All Statuses"
+                    : item.replaceAll("_", " ")}
                 </option>
               ))}
             </select>
           </label>
 
+          {/* BRANCH FILTER */}
           <label>
             Branch ID
+
             <input
               type="number"
               min="1"
               placeholder="All branches"
               value={branchId}
-              onChange={(event) => setBranchId(event.target.value)}
+              onChange={(event) =>
+                setBranchId(event.target.value)
+              }
             />
           </label>
 
+          {/* FROM DATE */}
           <label>
-            <span><CalendarDays size={14} /> From Date</span>
+            <span>
+              <CalendarDays size={14} />
+              From Date
+            </span>
+
             <input
               type="date"
               value={from}
-              onChange={(event) => setFrom(event.target.value)}
+              onChange={(event) =>
+                setFrom(event.target.value)
+              }
             />
           </label>
 
+          {/* TO DATE */}
           <label>
-            <span><CalendarDays size={14} /> To Date</span>
+            <span>
+              <CalendarDays size={14} />
+              To Date
+            </span>
+
             <input
               type="date"
               value={to}
-              onChange={(event) => setTo(event.target.value)}
+              onChange={(event) =>
+                setTo(event.target.value)
+              }
             />
           </label>
 
+          {/* RESET */}
           <button
             type="button"
             className="orders-reset-btn"
@@ -314,10 +401,13 @@ export default function Orders() {
           >
             Reset
           </button>
+
         </div>
       </div>
 
+      {/* ORDERS TABLE */}
       <div className="orders-table-card">
+
         <div className="orders-table-heading">
           <div>
             <h2>All Orders</h2>
@@ -326,16 +416,25 @@ export default function Orders() {
         </div>
 
         {loading ? (
-          <div className="orders-loading">Loading orders...</div>
+          <div className="orders-loading">
+            Loading orders...
+          </div>
         ) : orders.length === 0 ? (
           <div className="orders-empty">
             <ShoppingBag size={38} />
+
             <h3>No orders found</h3>
-            <p>Try changing your filters or create an order from POS Billing.</p>
+
+            <p>
+              Try changing your filters or create an order
+              from POS Billing.
+            </p>
           </div>
         ) : (
           <div className="orders-table-wrapper">
+
             <table className="orders-table">
+
               <thead>
                 <tr>
                   <th>Order Details</th>
@@ -353,47 +452,88 @@ export default function Orders() {
               <tbody>
                 {orders.map((order) => (
                   <tr key={order.id}>
+
                     <td>
                       <strong>{order.order_number}</strong>
-                      <small>{formatDate(order.created_at)}</small>
+                      <small>
+                        {formatDate(order.created_at)}
+                      </small>
                     </td>
+
                     <td>
-                      <strong>{order.customer_name || "Walk-in Customer"}</strong>
-                      <small>{order.customer_phone || "No phone"}</small>
+                      <strong>
+                        {order.customer_name ||
+                          "Walk-in Customer"}
+                      </strong>
+
+                      <small>
+                        {order.customer_phone || "No phone"}
+                      </small>
                     </td>
-                    <td>{order.branch_name || `Branch ${order.branch_id}`}</td>
-                    <td>{String(order.order_type).replaceAll("_", " ")}</td>
-                    <td>{order.item_count ?? "—"}</td>
+
+                    <td>
+                      {order.branch_name ||
+                        `Branch ${order.branch_id}`}
+                    </td>
+
+                    <td>
+                      {String(order.order_type || "—")
+                        .replaceAll("_", " ")}
+                    </td>
+
+                    <td>
+                      {order.item_count ?? "—"}
+                    </td>
+
                     <td className="orders-amount">
                       {formatCurrency(order.grand_total)}
                     </td>
+
                     <td>
-                      <span className={`orders-payment ${statusClass(order.payment_status)}`}>
-                        {order.payment_status}
+                      <span
+                        className={`orders-payment ${statusClass(
+                          order.payment_status
+                        )}`}
+                      >
+                        {order.payment_status || "—"}
                       </span>
                     </td>
+
                     <td>
-                      <span className={`orders-status ${statusClass(order.order_status)}`}>
-                        {String(order.order_status).replaceAll("_", " ")}
+                      <span
+                        className={`orders-status ${statusClass(
+                          order.order_status
+                        )}`}
+                      >
+                        {String(
+                          order.order_status || "—"
+                        ).replaceAll("_", " ")}
                       </span>
                     </td>
+
                     <td>
                       <button
                         className="orders-view-btn"
-                        onClick={() => loadOrderDetails(order.id)}
+                        onClick={() =>
+                          loadOrderDetails(order.id)
+                        }
                         title="View order"
                       >
                         <Eye size={17} />
                       </button>
                     </td>
+
                   </tr>
                 ))}
               </tbody>
+
             </table>
           </div>
         )}
+
       </div>
 
+      {/* ORDER DETAILS MODAL */}
       {(detailsLoading || selectedOrder) && (
         <div
           className="orders-modal-backdrop"
@@ -403,161 +543,344 @@ export default function Orders() {
             }
           }}
         >
+
           <div className="orders-modal">
+
+            {/* MODAL HEADER */}
             <div className="orders-modal-header">
+
               <div>
                 <span>ORDER DETAILS</span>
-                <h2>{selectedOrder?.order_number || "Loading..."}</h2>
+
+                <h2>
+                  {selectedOrder?.order_number ||
+                    "Loading..."}
+                </h2>
               </div>
+
               <button
                 onClick={() => setSelectedOrder(null)}
                 aria-label="Close"
               >
                 <X size={21} />
               </button>
+
             </div>
 
             {detailsLoading ? (
-              <div className="orders-loading">Loading order details...</div>
-            ) : selectedOrder && (
-              <div className="orders-modal-content">
-                <div className="orders-detail-grid">
-                  <div>
-                    <span>Customer</span>
-                    <strong>{selectedOrder.customer_name || "Walk-in Customer"}</strong>
-                  </div>
-                  <div>
-                    <span>Phone</span>
-                    <strong>{selectedOrder.customer_phone || "—"}</strong>
-                  </div>
-                  <div>
-                    <span>Branch</span>
-                    <strong>{selectedOrder.branch_name}</strong>
-                  </div>
-                  <div>
-                    <span>Order Type</span>
-                    <strong>{String(selectedOrder.order_type).replaceAll("_", " ")}</strong>
-                  </div>
-                  <div>
-                    <span>Order Status</span>
-                    <strong className={`orders-status ${statusClass(selectedOrder.order_status)}`}>
-                      {String(selectedOrder.order_status).replaceAll("_", " ")}
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Payment Status</span>
-                    <strong>{selectedOrder.payment_status}</strong>
-                  </div>
-                  <div>
-                    <span>Created At</span>
-                    <strong>{formatDate(selectedOrder.created_at)}</strong>
-                  </div>
-                  <div>
-                    <span>Delivery Address</span>
-                    <strong>{selectedOrder.delivery_address || "—"}</strong>
-                  </div>
-                </div>
+              <div className="orders-loading">
+                Loading order details...
+              </div>
+            ) : (
+              selectedOrder && (
+                <div className="orders-modal-content">
 
-                <div className="orders-detail-section">
-                  <h3><Receipt size={17} /> Ordered Items</h3>
-                  <div className="orders-detail-table-wrapper">
-                    <table className="orders-detail-table">
-                      <thead>
-                        <tr>
-                          <th>Item</th>
-                          <th>Qty</th>
-                          <th>Price</th>
-                          <th>GST</th>
-                          <th>Total</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(selectedOrder.items || []).map((item) => (
-                          <tr key={item.id}>
-                            <td>
-                              <strong>{item.item_name}</strong>
-                              {item.item_notes && <small>{item.item_notes}</small>}
-                            </td>
-                            <td>{item.quantity}</td>
-                            <td>{formatCurrency(item.unit_price)}</td>
-                            <td>{Number(item.gst_rate || 0)}%</td>
-                            <td>{formatCurrency(item.line_total)}</td>
+                  {/* CUSTOMER AND ORDER INFORMATION */}
+                  <div className="orders-detail-grid">
+
+                    <div>
+                      <span>Customer</span>
+                      <strong>
+                        {selectedOrder.customer_name ||
+                          "Walk-in Customer"}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Phone</span>
+                      <strong>
+                        {selectedOrder.customer_phone || "—"}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Branch</span>
+                      <strong>
+                        {selectedOrder.branch_name || "—"}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Order Type</span>
+                      <strong>
+                        {String(
+                          selectedOrder.order_type || "—"
+                        ).replaceAll("_", " ")}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Order Status</span>
+
+                      <strong
+                        className={`orders-status ${statusClass(
+                          selectedOrder.order_status
+                        )}`}
+                      >
+                        {String(
+                          selectedOrder.order_status || "—"
+                        ).replaceAll("_", " ")}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Payment Status</span>
+                      <strong>
+                        {selectedOrder.payment_status || "—"}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Created At</span>
+                      <strong>
+                        {formatDate(selectedOrder.created_at)}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Delivery Address</span>
+                      <strong>
+                        {selectedOrder.delivery_address || "—"}
+                      </strong>
+                    </div>
+
+                  </div>
+
+                  {/* ORDERED ITEMS */}
+                  <div className="orders-detail-section">
+
+                    <h3>
+                      <Receipt size={17} />
+                      Ordered Items
+                    </h3>
+
+                    <div className="orders-detail-table-wrapper">
+
+                      <table className="orders-detail-table">
+
+                        <thead>
+                          <tr>
+                            <th>Item</th>
+                            <th>Qty</th>
+                            <th>Price</th>
+                            <th>GST</th>
+                            <th>Total</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
+                        </thead>
 
-                <div className="orders-bill-summary">
-                  <div><span>Subtotal</span><strong>{formatCurrency(selectedOrder.subtotal)}</strong></div>
-                  <div><span>Discount</span><strong>{formatCurrency(selectedOrder.discount_amount)}</strong></div>
-                  <div><span>Tax</span><strong>{formatCurrency(selectedOrder.tax_amount)}</strong></div>
-                  <div className="grand-total">
-                    <span>Grand Total</span>
-                    <strong>{formatCurrency(selectedOrder.grand_total)}</strong>
-                  </div>
-                  <div><span>Amount Paid</span><strong>{formatCurrency(selectedOrder.amount_paid)}</strong></div>
-                  <div><span>Balance Due</span><strong>{formatCurrency(selectedOrder.balance_due)}</strong></div>
-                </div>
+                        <tbody>
+                          {(selectedOrder.items || []).map(
+                            (item, index) => (
+                              <tr key={item.id || index}>
 
-                <div className="orders-detail-section">
-                  <h3><CreditCard size={17} /> Payments</h3>
-                  {(selectedOrder.payments || []).length === 0 ? (
-                    <p className="orders-no-payments">No payment records found.</p>
-                  ) : (
-                    <div className="orders-payment-list">
-                      {selectedOrder.payments.map((payment) => (
-                        <div key={payment.id}>
-                          <span>{payment.payment_method} · {payment.payment_status}</span>
-                          <strong>{formatCurrency(payment.amount)}</strong>
-                        </div>
-                      ))}
+                                <td>
+                                  <strong>
+                                    {item.item_name}
+                                  </strong>
+
+                                  {item.item_notes && (
+                                    <small>
+                                      {item.item_notes}
+                                    </small>
+                                  )}
+                                </td>
+
+                                <td>{item.quantity}</td>
+
+                                <td>
+                                  {formatCurrency(item.unit_price)}
+                                </td>
+
+                                <td>
+                                  {Number(item.gst_rate || 0)}%
+                                </td>
+
+                                <td>
+                                  {formatCurrency(item.line_total)}
+                                </td>
+
+                              </tr>
+                            )
+                          )}
+                        </tbody>
+
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* BILL SUMMARY */}
+                  <div className="orders-bill-summary">
+
+                    <div>
+                      <span>Subtotal</span>
+                      <strong>
+                        {formatCurrency(selectedOrder.subtotal)}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Discount</span>
+                      <strong>
+                        {formatCurrency(
+                          selectedOrder.discount_amount
+                        )}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Tax</span>
+                      <strong>
+                        {formatCurrency(
+                          selectedOrder.tax_amount
+                        )}
+                      </strong>
+                    </div>
+
+                    <div className="grand-total">
+                      <span>Grand Total</span>
+                      <strong>
+                        {formatCurrency(
+                          selectedOrder.grand_total
+                        )}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Amount Paid</span>
+                      <strong>
+                        {formatCurrency(
+                          selectedOrder.amount_paid
+                        )}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Balance Due</span>
+                      <strong>
+                        {formatCurrency(
+                          selectedOrder.balance_due
+                        )}
+                      </strong>
+                    </div>
+
+                  </div>
+
+                  {/* PAYMENTS */}
+                  <div className="orders-detail-section">
+
+                    <h3>
+                      <CreditCard size={17} />
+                      Payments
+                    </h3>
+
+                    {(selectedOrder.payments || []).length === 0 ? (
+                      <p className="orders-no-payments">
+                        No payment records found.
+                      </p>
+                    ) : (
+                      <div className="orders-payment-list">
+
+                        {selectedOrder.payments.map(
+                          (payment, index) => (
+                            <div key={payment.id || index}>
+
+                              <span>
+                                {payment.payment_method} ·{" "}
+                                {payment.payment_status}
+                              </span>
+
+                              <strong>
+                                {formatCurrency(payment.amount)}
+                              </strong>
+
+                            </div>
+                          )
+                        )}
+
+                      </div>
+                    )}
+
+                  </div>
+
+                  {/* ORDER NOTES */}
+                  {selectedOrder.notes && (
+                    <div className="orders-notes">
+                      <strong>Order Notes</strong>
+                      <p>{selectedOrder.notes}</p>
                     </div>
                   )}
-                </div>
 
-                {selectedOrder.notes && (
-                  <div className="orders-notes">
-                    <strong>Order Notes</strong>
-                    <p>{selectedOrder.notes}</p>
-                  </div>
-                )}
+                  {/* MODAL ACTIONS */}
+                  <div className="orders-modal-actions">
 
-                <div className="orders-modal-actions">
-                  {nextStatus[selectedOrder.order_status] && (
                     <button
+                      type="button"
                       className="orders-next-status-btn"
-                      disabled={updatingId === selectedOrder.id}
-                      onClick={() =>
-                        updateStatus(
-                          selectedOrder,
-                          nextStatus[selectedOrder.order_status]
-                        )
-                      }
+                      onClick={() => setShowInvoice(true)}
                     >
-                      {updatingId === selectedOrder.id
-                        ? "Updating..."
-                        : `Move to ${nextStatus[selectedOrder.order_status].replaceAll("_", " ")}`}
+                      <Receipt size={16} />
+                      Print Invoice
                     </button>
-                  )}
 
-                  {!["COMPLETED", "CANCELLED"].includes(selectedOrder.order_status) && (
-                    <button
-                      className="orders-cancel-btn"
-                      disabled={updatingId === selectedOrder.id}
-                      onClick={() => updateStatus(selectedOrder, "CANCELLED")}
-                    >
-                      <XCircle size={16} />
-                      Cancel Order
-                    </button>
-                  )}
+                    {nextStatus[selectedOrder.order_status] && (
+                      <button
+                        className="orders-next-status-btn"
+                        disabled={
+                          updatingId === selectedOrder.id
+                        }
+                        onClick={() =>
+                          updateStatus(
+                            selectedOrder,
+                            nextStatus[selectedOrder.order_status]
+                          )
+                        }
+                      >
+                        {updatingId === selectedOrder.id
+                          ? "Updating..."
+                          : `Move to ${nextStatus[
+                              selectedOrder.order_status
+                            ].replaceAll("_", " ")}`}
+                      </button>
+                    )}
+
+                    {!["COMPLETED", "CANCELLED"].includes(
+                      selectedOrder.order_status
+                    ) && (
+                      <button
+                        className="orders-cancel-btn"
+                        disabled={
+                          updatingId === selectedOrder.id
+                        }
+                        onClick={() =>
+                          updateStatus(
+                            selectedOrder,
+                            "CANCELLED"
+                          )
+                        }
+                      >
+                        <XCircle size={16} />
+                        Cancel Order
+                      </button>
+                    )}
+
+                  </div>
+
                 </div>
-              </div>
+              )
             )}
+
           </div>
         </div>
       )}
+
+      {/* INVOICE PRINT */}
+      {showInvoice && selectedOrder && (
+        <InvoicePrint
+          invoice={selectedOrder}
+          onClose={() => setShowInvoice(false)}
+        />
+      )}
+
     </div>
   );
 }

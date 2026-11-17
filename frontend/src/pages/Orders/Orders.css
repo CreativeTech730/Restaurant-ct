@@ -704,3 +704,505 @@
   border-color: #9ca3af;
   color: #111827;
 }
+
+
+/* =====================================
+   INVOICE PREVIEW
+===================================== */
+
+.invoice-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.72);
+}
+
+.invoice-window {
+  width: min(1050px, 100%);
+  max-height: 95vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #e9edf3;
+}
+
+.invoice-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+  padding: 15px 20px;
+  background: white;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.invoice-toolbar > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.invoice-toolbar strong {
+  color: #172033;
+  font-size: 15px;
+}
+
+.invoice-toolbar span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.invoice-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.invoice-print-btn,
+.invoice-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 14px;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.invoice-print-btn {
+  color: white;
+  background: #236b50;
+}
+
+.invoice-close-btn {
+  width: 38px;
+  height: 38px;
+  color: #475569;
+  background: #f1f5f9;
+}
+
+.invoice-paper {
+  width: min(900px, calc(100% - 36px));
+  margin: 20px auto;
+  padding: 38px;
+  overflow-y: auto;
+  background: white;
+  color: #1e293b;
+  box-shadow: 0 5px 25px rgba(0, 0, 0, 0.08);
+}
+
+.invoice-business-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 25px;
+}
+
+.invoice-brand {
+  display: flex;
+  align-items: flex-start;
+  gap: 15px;
+  min-width: 0;
+}
+
+.invoice-logo {
+  width: 75px;
+  height: 75px;
+  object-fit: contain;
+}
+
+.invoice-brand h1 {
+  margin: 0 0 8px;
+  color: #176c4c;
+  font-size: 23px;
+}
+
+.invoice-brand p,
+.invoice-heading p,
+.invoice-parties p {
+  margin: 4px 0;
+  color: #64748b;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.invoice-heading {
+  min-width: 200px;
+  text-align: right;
+}
+
+.invoice-heading h2 {
+  margin: 0 0 12px;
+  color: #176c4c;
+  font-size: 23px;
+}
+
+.invoice-divider {
+  margin: 24px 0;
+  border-top: 2px solid #176c4c;
+}
+
+.invoice-parties {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 25px;
+  margin-bottom: 28px;
+}
+
+.invoice-parties h3,
+.invoice-items-section h3,
+.invoice-payment-info h3,
+.invoice-bank-section h3 {
+  margin: 0 0 12px;
+  color: #176c4c;
+  font-size: 11px;
+  letter-spacing: 0.8px;
+}
+
+.invoice-parties p:first-of-type {
+  color: #1e293b;
+  font-weight: 700;
+}
+
+.invoice-table-wrapper {
+  overflow-x: auto;
+}
+
+.invoice-items-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.invoice-items-table th {
+  padding: 11px 8px;
+  color: #475569;
+  background: #f1f5f9;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.invoice-items-table td {
+  padding: 12px 8px;
+  border-bottom: 1px solid #e2e8f0;
+  color: #475569;
+  font-size: 10px;
+}
+
+.invoice-items-table td strong,
+.invoice-items-table td small {
+  display: block;
+}
+
+.invoice-items-table td small {
+  margin-top: 4px;
+  color: #94a3b8;
+}
+
+.invoice-text-right {
+  text-align: right;
+}
+
+.invoice-bottom {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 30px;
+  margin-top: 30px;
+}
+
+.invoice-payment-info p,
+.invoice-bank-details p,
+.invoice-upi-details p {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.invoice-payment-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 11px;
+}
+
+.invoice-totals {
+  display: grid;
+  gap: 10px;
+}
+
+.invoice-totals > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 15px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.invoice-totals strong {
+  color: #1e293b;
+}
+
+.invoice-totals .invoice-grand-total {
+  padding: 13px 0;
+  border-top: 1px solid #cbd5e1;
+  border-bottom: 1px solid #cbd5e1;
+  color: #172033;
+  font-weight: 800;
+}
+
+.invoice-grand-total strong {
+  color: #176c4c;
+  font-size: 17px;
+}
+
+.invoice-totals .invoice-balance {
+  color: #b45309;
+  font-weight: 700;
+}
+
+.invoice-bank-section {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 30px;
+  margin-top: 30px;
+  padding: 18px;
+  background: #f8fafc;
+  border-radius: 8px;
+}
+
+.invoice-bank-section h3 {
+  width: 100%;
+  margin-bottom: 0;
+}
+
+.invoice-bank-details,
+.invoice-upi-details {
+  min-width: 200px;
+}
+
+.invoice-bank-details p,
+.invoice-upi-details p {
+  margin: 6px 0;
+}
+
+.invoice-notes {
+  margin-top: 25px;
+  padding: 13px;
+  background: #f8fafc;
+  font-size: 11px;
+}
+
+.invoice-notes p {
+  margin-bottom: 0;
+}
+
+.invoice-footer {
+  margin-top: 35px;
+  padding-top: 18px;
+  border-top: 1px dashed #cbd5e1;
+  text-align: center;
+}
+
+.invoice-footer strong {
+  color: #176c4c;
+}
+
+.invoice-footer p {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.invoice-footer small {
+  color: #94a3b8;
+  font-size: 10px;
+}
+
+@media (max-width: 650px) {
+  .invoice-overlay {
+    padding: 5px;
+  }
+
+  .invoice-window {
+    max-height: 98vh;
+  }
+
+  .invoice-toolbar {
+    padding: 12px;
+  }
+
+  .invoice-paper {
+    width: calc(100% - 16px);
+    margin: 8px auto;
+    padding: 18px;
+  }
+
+  .invoice-business-header {
+    flex-direction: column;
+  }
+
+  .invoice-heading {
+    text-align: left;
+  }
+
+  .invoice-parties,
+  .invoice-bottom {
+    grid-template-columns: 1fr;
+  }
+
+  .invoice-toolbar span {
+    display: none;
+  }
+}
+
+/* =========================================
+   INVOICE PRINT - TRUE AUTOMATIC PAGINATION
+   Print only #printable-invoice. All other app
+   elements are removed from print layout, so
+   they cannot create trailing blank pages.
+========================================= */
+
+@page {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
+@media print {
+  html,
+  body {
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  /* Remove every element that is not the invoice or one of its ancestors. */
+  body *:not(:has(#printable-invoice)):not(#printable-invoice):not(#printable-invoice *) {
+    display: none !important;
+  }
+
+  /* Flatten the invoice's React wrapper elements so they add no page height. */
+  body *:has(#printable-invoice) {
+    display: contents !important;
+    position: static !important;
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    transform: none !important;
+  }
+
+  /* Print invoice content at natural height. */
+  #printable-invoice {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+    color: #1e293b !important;
+    transform: none !important;
+    break-before: auto !important;
+    break-after: auto !important;
+    break-inside: auto !important;
+    page-break-before: auto !important;
+    page-break-after: auto !important;
+    page-break-inside: auto !important;
+  }
+
+  #printable-invoice * {
+    visibility: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .invoice-toolbar {
+    display: none !important;
+  }
+
+  /* Preserve compact sections when possible; never force the whole invoice
+     or the whole totals section onto a separate page. */
+  .invoice-business-header,
+  .invoice-parties,
+  .invoice-footer {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .invoice-bottom,
+  .invoice-bank-section,
+  .invoice-notes,
+  .invoice-items-section {
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+
+  /* Let item rows flow over as many pages as required. */
+  .invoice-table-wrapper {
+    overflow: visible !important;
+  }
+
+  .invoice-items-table {
+    display: table !important;
+    width: 100% !important;
+    border-collapse: collapse !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+  }
+
+  .invoice-items-table thead {
+    display: table-header-group !important;
+  }
+
+  .invoice-items-table tfoot {
+    display: table-footer-group !important;
+  }
+
+  .invoice-items-table tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .invoice-logo {
+    max-width: 90px !important;
+    max-height: 65px !important;
+    object-fit: contain !important;
+  }
+
+  /* Keep natural document flow; remove screen-only scrolling and transforms. */
+  .invoice-overlay,
+  .invoice-window,
+  .invoice-paper {
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+    box-shadow: none !important;
+  }
+}

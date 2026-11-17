@@ -28,7 +28,7 @@ exports.getPosMenu = async (req, res) => {
     if (!Number.isSafeInteger(branchId) || branchId <= 0) {
       return res.status(400).json({
         success: false,
-        message: "Please select a valid branch."
+        message: "Please select a valid branch.",
       });
     }
 
@@ -40,29 +40,24 @@ exports.getPosMenu = async (req, res) => {
          AND status = 'active'
        ORDER BY id ASC
        LIMIT 1`,
-      [userId]
+      [userId],
     );
 
     if (memberships.length === 0) {
       return res.status(403).json({
         success: false,
-        message: "Active restaurant membership not found."
+        message: "Active restaurant membership not found.",
       });
     }
 
     const membership = memberships[0];
 
-    const allowedRoles = [
-      "owner",
-      "admin",
-      "manager",
-      "cashier"
-    ];
+    const allowedRoles = ["owner", "admin", "manager", "cashier"];
 
     if (!allowedRoles.includes(membership.role)) {
       return res.status(403).json({
         success: false,
-        message: "You do not have permission to access POS."
+        message: "You do not have permission to access POS.",
       });
     }
 
@@ -73,7 +68,7 @@ exports.getPosMenu = async (req, res) => {
     ) {
       return res.status(403).json({
         success: false,
-        message: "You do not have access to this branch."
+        message: "You do not have access to this branch.",
       });
     }
 
@@ -85,13 +80,13 @@ exports.getPosMenu = async (req, res) => {
          AND restaurant_id = ?
          AND is_active = 1
        LIMIT 1`,
-      [branchId, membership.restaurant_id]
+      [branchId, membership.restaurant_id],
     );
 
     if (branches.length === 0) {
       return res.status(404).json({
         success: false,
-        message: "Active branch not found in your restaurant."
+        message: "Active branch not found in your restaurant.",
       });
     }
 
@@ -126,7 +121,7 @@ exports.getPosMenu = async (req, res) => {
           mc.display_order ASC,
           mi.display_order ASC,
           mi.item_name ASC`,
-      [branchId, membership.restaurant_id]
+      [branchId, membership.restaurant_id],
     );
 
     // Load active categories
@@ -136,7 +131,7 @@ exports.getPosMenu = async (req, res) => {
        WHERE restaurant_id = ?
          AND is_active = 1
        ORDER BY display_order ASC, category_name ASC`,
-      [membership.restaurant_id]
+      [membership.restaurant_id],
     );
 
     return res.json({
@@ -144,19 +139,17 @@ exports.getPosMenu = async (req, res) => {
       message: "POS menu loaded successfully.",
       branch: branches[0],
       categories,
-      items
+      items,
     });
-
   } catch (error) {
     console.error("POS menu error:", error);
 
     return res.status(500).json({
       success: false,
-      message: "Unable to load POS menu."
+      message: "Unable to load POS menu.",
     });
   }
 };
-
 
 // ==========================================
 // CREATE POS ORDER
@@ -180,7 +173,7 @@ exports.createOrder = async (req, res) => {
       customer_phone,
       delivery_address,
       notes,
-      payments = []
+      payments = [],
     } = req.body;
 
     // --------------------------------------
@@ -192,20 +185,16 @@ exports.createOrder = async (req, res) => {
     if (!Number.isSafeInteger(branchId) || branchId <= 0) {
       return res.status(400).json({
         success: false,
-        message: "Please select a valid branch."
+        message: "Please select a valid branch.",
       });
     }
 
-    const validOrderTypes = [
-      "DINE_IN",
-      "TAKEAWAY",
-      "DELIVERY"
-    ];
+    const validOrderTypes = ["DINE_IN", "TAKEAWAY", "DELIVERY"];
 
     if (!validOrderTypes.includes(order_type)) {
       return res.status(400).json({
         success: false,
-        message: "Invalid order type."
+        message: "Invalid order type.",
       });
     }
 
@@ -221,25 +210,21 @@ exports.createOrder = async (req, res) => {
     ) {
       return res.status(400).json({
         success: false,
-        message: "Please select a dining table."
+        message: "Please select a dining table.",
       });
     }
 
     if (order_type !== "DINE_IN" && tableId !== null) {
       return res.status(400).json({
         success: false,
-        message: "A table can only be selected for dine-in orders."
+        message: "A table can only be selected for dine-in orders.",
       });
     }
 
-    if (
-      !Array.isArray(items) ||
-      items.length === 0 ||
-      items.length > 100
-    ) {
+    if (!Array.isArray(items) || items.length === 0 || items.length > 100) {
       return res.status(400).json({
         success: false,
-        message: "Add between 1 and 100 order items."
+        message: "Add between 1 and 100 order items.",
       });
     }
 
@@ -260,7 +245,7 @@ exports.createOrder = async (req, res) => {
       ) {
         return res.status(400).json({
           success: false,
-          message: "Invalid menu item or quantity."
+          message: "Invalid menu item or quantity.",
         });
       }
 
@@ -271,7 +256,7 @@ exports.createOrder = async (req, res) => {
     if (new Set(menuItemIds).size !== menuItemIds.length) {
       return res.status(400).json({
         success: false,
-        message: "Each menu item should appear only once in the cart."
+        message: "Each menu item should appear only once in the cart.",
       });
     }
 
@@ -285,7 +270,7 @@ exports.createOrder = async (req, res) => {
     ) {
       return res.status(400).json({
         success: false,
-        message: "Invalid discount amount."
+        message: "Invalid discount amount.",
       });
     }
 
@@ -293,7 +278,7 @@ exports.createOrder = async (req, res) => {
     if (!Array.isArray(payments) || payments.length > 10) {
       return res.status(400).json({
         success: false,
-        message: "Invalid payment details."
+        message: "Invalid payment details.",
       });
     }
 
@@ -302,7 +287,7 @@ exports.createOrder = async (req, res) => {
       "UPI",
       "CARD",
       "BANK_TRANSFER",
-      "OTHER"
+      "OTHER",
     ];
 
     for (const payment of payments) {
@@ -314,7 +299,7 @@ exports.createOrder = async (req, res) => {
       ) {
         return res.status(400).json({
           success: false,
-          message: "Invalid payment method or amount."
+          message: "Invalid payment method or amount.",
         });
       }
     }
@@ -330,29 +315,24 @@ exports.createOrder = async (req, res) => {
          AND status = 'active'
        ORDER BY id ASC
        LIMIT 1`,
-      [userId]
+      [userId],
     );
 
     if (memberships.length === 0) {
       return res.status(403).json({
         success: false,
-        message: "Active restaurant membership not found."
+        message: "Active restaurant membership not found.",
       });
     }
 
     const membership = memberships[0];
 
-    const allowedRoles = [
-      "owner",
-      "admin",
-      "manager",
-      "cashier"
-    ];
+    const allowedRoles = ["owner", "admin", "manager", "cashier"];
 
     if (!allowedRoles.includes(membership.role)) {
       return res.status(403).json({
         success: false,
-        message: "You do not have permission to create orders."
+        message: "You do not have permission to create orders.",
       });
     }
 
@@ -363,7 +343,7 @@ exports.createOrder = async (req, res) => {
     ) {
       return res.status(403).json({
         success: false,
-        message: "You do not have access to this branch."
+        message: "You do not have access to this branch.",
       });
     }
 
@@ -375,13 +355,13 @@ exports.createOrder = async (req, res) => {
          AND restaurant_id = ?
          AND is_active = 1
        LIMIT 1`,
-      [branchId, membership.restaurant_id]
+      [branchId, membership.restaurant_id],
     );
 
     if (branches.length === 0) {
       return res.status(404).json({
         success: false,
-        message: "Active branch not found."
+        message: "Active branch not found.",
       });
     }
 
@@ -413,19 +393,17 @@ exports.createOrder = async (req, res) => {
          AND mi.is_available = 1
          AND COALESCE(bmi.is_available, 1) = 1
          AND (mi.category_id IS NULL OR mc.is_active = 1)`,
-      [branchId, membership.restaurant_id, ...menuItemIds]
+      [branchId, membership.restaurant_id, ...menuItemIds],
     );
 
     if (menuItems.length !== menuItemIds.length) {
       return res.status(400).json({
         success: false,
-        message: "One or more menu items are unavailable or invalid."
+        message: "One or more menu items are unavailable or invalid.",
       });
     }
 
-    const menuMap = new Map(
-      menuItems.map((item) => [String(item.id), item])
-    );
+    const menuMap = new Map(menuItems.map((item) => [String(item.id), item]));
 
     // --------------------------------------
     // 4. CALCULATE BILL AMOUNTS
@@ -452,13 +430,13 @@ exports.createOrder = async (req, res) => {
         lineTotalPaise: 0,
         itemNotes: item.item_notes
           ? String(item.item_notes).slice(0, 500)
-          : null
+          : null,
       };
     });
 
     const subtotalPaise = calculatedItems.reduce(
       (sum, item) => sum + item.basePaise,
-      0
+      0,
     );
 
     const discountPaise = toPaise(discount);
@@ -466,7 +444,7 @@ exports.createOrder = async (req, res) => {
     if (discountPaise > subtotalPaise) {
       return res.status(400).json({
         success: false,
-        message: "Discount cannot exceed the subtotal."
+        message: "Discount cannot exceed the subtotal.",
       });
     }
 
@@ -481,46 +459,40 @@ exports.createOrder = async (req, res) => {
             ? 0
             : Math.min(
                 remainingDiscount,
-                Math.round(
-                  (discountPaise * item.basePaise) / subtotalPaise
-                )
+                Math.round((discountPaise * item.basePaise) / subtotalPaise),
               );
 
       item.discountPaise = allocatedDiscount;
       remainingDiscount -= allocatedDiscount;
 
-      item.taxablePaise =
-        item.basePaise - allocatedDiscount;
+      item.taxablePaise = item.basePaise - allocatedDiscount;
 
       // GST is calculated after discount
-      item.taxPaise = Math.round(
-        (item.taxablePaise * item.gstRate) / 100
-      );
+      item.taxPaise = Math.round((item.taxablePaise * item.gstRate) / 100);
 
-      item.lineTotalPaise =
-        item.taxablePaise + item.taxPaise;
+      item.lineTotalPaise = item.taxablePaise + item.taxPaise;
     });
 
     const taxPaise = calculatedItems.reduce(
       (sum, item) => sum + item.taxPaise,
-      0
+      0,
     );
 
     const grandTotalPaise = calculatedItems.reduce(
       (sum, item) => sum + item.lineTotalPaise,
-      0
+      0,
     );
 
     // Calculate payments
     const totalPaymentPaise = payments.reduce(
       (sum, payment) => sum + toPaise(payment.amount),
-      0
+      0,
     );
 
     if (totalPaymentPaise > grandTotalPaise) {
       return res.status(400).json({
         success: false,
-        message: "Payment cannot exceed the bill total."
+        message: "Payment cannot exceed the bill total.",
       });
     }
 
@@ -531,8 +503,7 @@ exports.createOrder = async (req, res) => {
           ? "PAID"
           : "PARTIAL";
 
-    const balanceDuePaise =
-      grandTotalPaise - totalPaymentPaise;
+    const balanceDuePaise = grandTotalPaise - totalPaymentPaise;
 
     // --------------------------------------
     // 5. CREATE ORDER TRANSACTION
@@ -553,7 +524,7 @@ exports.createOrder = async (req, res) => {
            AND branch_id = ?
            AND is_active = 1
          FOR UPDATE`,
-        [tableId, membership.restaurant_id, branchId]
+        [tableId, membership.restaurant_id, branchId],
       );
 
       if (tables.length === 0) {
@@ -609,17 +580,15 @@ exports.createOrder = async (req, res) => {
         paymentStatus,
         customer_name || null,
         customer_phone || null,
-        order_type === "DELIVERY"
-          ? delivery_address || null
-          : null,
+        order_type === "DELIVERY" ? delivery_address || null : null,
         fromPaise(subtotalPaise),
         fromPaise(discountPaise),
         fromPaise(taxPaise),
         fromPaise(grandTotalPaise),
         fromPaise(totalPaymentPaise),
         fromPaise(balanceDuePaise),
-        notes || null
-      ]
+        notes || null,
+      ],
     );
 
     const orderId = orderResult.insertId;
@@ -634,7 +603,7 @@ exports.createOrder = async (req, res) => {
            AND branch_id = ?
            AND status = 'AVAILABLE'
            AND is_active = 1`,
-        [tableId, membership.restaurant_id, branchId]
+        [tableId, membership.restaurant_id, branchId],
       );
 
       if (tableUpdate.affectedRows !== 1) {
@@ -680,8 +649,8 @@ exports.createOrder = async (req, res) => {
           fromPaise(item.taxablePaise),
           fromPaise(item.taxPaise),
           fromPaise(item.lineTotalPaise),
-          item.itemNotes
-        ]
+          item.itemNotes,
+        ],
       );
     }
 
@@ -711,8 +680,8 @@ exports.createOrder = async (req, res) => {
           Number(payment.amount).toFixed(2),
           payment.transaction_reference || null,
           payment.payment_notes || null,
-          userId
-        ]
+          userId,
+        ],
       );
     }
 
@@ -740,10 +709,9 @@ exports.createOrder = async (req, res) => {
         tax_amount: fromPaise(taxPaise),
         grand_total: fromPaise(grandTotalPaise),
         amount_paid: fromPaise(totalPaymentPaise),
-        balance_due: fromPaise(balanceDuePaise)
-      }
+        balance_due: fromPaise(balanceDuePaise),
+      },
     });
-
   } catch (error) {
     // Roll back incomplete order transactions
     if (connection && transactionStarted) {
@@ -758,16 +726,14 @@ exports.createOrder = async (req, res) => {
 
     return res.status(error.statusCode || 500).json({
       success: false,
-      message: error.statusCode ? error.message : "Unable to create order."
+      message: error.statusCode ? error.message : "Unable to create order.",
     });
-
   } finally {
     if (connection) {
       connection.release();
     }
   }
 };
-
 
 // ==========================================
 // GET ORDER INVOICE DETAILS
@@ -783,7 +749,7 @@ exports.getOrderInvoice = async (req, res) => {
     if (!Number.isSafeInteger(orderId) || orderId <= 0) {
       return res.status(400).json({
         success: false,
-        message: "Please provide a valid order ID."
+        message: "Please provide a valid order ID.",
       });
     }
 
@@ -795,13 +761,13 @@ exports.getOrderInvoice = async (req, res) => {
          AND status = 'active'
        ORDER BY id ASC
        LIMIT 1`,
-      [userId]
+      [userId],
     );
 
     if (memberships.length === 0) {
       return res.status(403).json({
         success: false,
-        message: "Active restaurant membership not found."
+        message: "Active restaurant membership not found.",
       });
     }
 
@@ -812,7 +778,7 @@ exports.getOrderInvoice = async (req, res) => {
     if (!allowedRoles.includes(membership.role)) {
       return res.status(403).json({
         success: false,
-        message: "You do not have permission to view invoices."
+        message: "You do not have permission to view invoices.",
       });
     }
 
@@ -833,6 +799,18 @@ exports.getOrderInvoice = async (req, res) => {
         r.postal_code AS restaurant_postal_code,
         r.gstin,
         r.logo_path,
+        r.website,
+        r.currency_code,
+        r.bank_account_holder,
+        r.bank_name,
+        r.bank_account_number,
+        r.bank_ifsc_code,
+        r.bank_branch_name,
+        r.upi_id,
+        r.upi_payee_name,
+        r.upi_enabled,
+        r.show_bank_details_on_invoice,
+        r.show_upi_qr_on_invoice,
 
         b.branch_code,
         b.branch_name,
@@ -860,10 +838,7 @@ exports.getOrderInvoice = async (req, res) => {
         AND o.restaurant_id = ?
     `;
 
-    const orderParams = [
-      orderId,
-      membership.restaurant_id
-    ];
+    const orderParams = [orderId, membership.restaurant_id];
 
     // Branch-assigned users can only view their own branch
     if (membership.branch_id !== null) {
@@ -873,15 +848,12 @@ exports.getOrderInvoice = async (req, res) => {
 
     orderQuery += " LIMIT 1";
 
-    const [orders] = await db.execute(
-      orderQuery,
-      orderParams
-    );
+    const [orders] = await db.execute(orderQuery, orderParams);
 
     if (orders.length === 0) {
       return res.status(404).json({
         success: false,
-        message: "Order not found or you do not have access."
+        message: "Order not found or you do not have access.",
       });
     }
 
@@ -906,11 +878,7 @@ exports.getOrderInvoice = async (req, res) => {
          AND restaurant_id = ?
          AND branch_id = ?
        ORDER BY id ASC`,
-      [
-        orderId,
-        membership.restaurant_id,
-        order.branch_id
-      ]
+      [orderId, membership.restaurant_id, order.branch_id],
     );
 
     // Load saved payment records
@@ -928,11 +896,7 @@ exports.getOrderInvoice = async (req, res) => {
          AND restaurant_id = ?
          AND branch_id = ?
        ORDER BY id ASC`,
-      [
-        orderId,
-        membership.restaurant_id,
-        order.branch_id
-      ]
+      [orderId, membership.restaurant_id, order.branch_id],
     );
 
     return res.status(200).json({
@@ -942,20 +906,18 @@ exports.getOrderInvoice = async (req, res) => {
 
         // Existing orders may have a NULL invoice_number.
         // Use the existing order number as the display reference.
-        display_number:
-          order.invoice_number || order.order_number,
+        display_number: order.invoice_number || order.order_number,
 
         items,
-        payments
-      }
+        payments,
+      },
     });
-
   } catch (error) {
     console.error("Get order invoice error:", error);
 
     return res.status(500).json({
       success: false,
-      message: "Unable to load invoice details."
+      message: "Unable to load invoice details.",
     });
   }
 };
