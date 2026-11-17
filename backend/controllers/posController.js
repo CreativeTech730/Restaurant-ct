@@ -133,6 +133,17 @@ exports.getPosMenu = async (req, res) => {
        ORDER BY display_order ASC, category_name ASC`,
       [membership.restaurant_id],
     );
+    // Load restaurant UPI payment settings
+    const [upiSettings] = await db.execute(
+      `SELECT
+      upi_id,
+      upi_payee_name,
+      upi_enabled
+   FROM restaurants
+   WHERE id = ?
+   LIMIT 1`,
+      [membership.restaurant_id],
+    );
 
     return res.json({
       success: true,
@@ -140,6 +151,7 @@ exports.getPosMenu = async (req, res) => {
       branch: branches[0],
       categories,
       items,
+      upiSettings: upiSettings[0] || null,
     });
   } catch (error) {
     console.error("POS menu error:", error);

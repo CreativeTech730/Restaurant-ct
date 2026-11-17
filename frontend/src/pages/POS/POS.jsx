@@ -1,6 +1,6 @@
-
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { QRCodeSVG } from "qrcode.react";
 import {
   Search,
   Plus,
@@ -40,6 +40,7 @@ function POS() {
   const [branches, setBranches] = useState([]);
   const [branchId, setBranchId] = useState("1");
   const [branch, setBranch] = useState(null);
+  const [upiSettings, setUpiSettings] = useState(null);
 
   // Dining table selection for dine-in orders
   const [tables, setTables] = useState([]);
@@ -100,20 +101,22 @@ function POS() {
 
     try {
       const response = await api.get(
-        `/pos/menu?branchId=${encodeURIComponent(selectedBranchId)}`
+        `/pos/menu?branchId=${encodeURIComponent(selectedBranchId)}`,
       );
 
       setBranch(response.data?.branch || null);
       setCategories(getArray(response, "categories"));
       setMenuItems(getArray(response, "items"));
+      setUpiSettings(response.data?.upiSettings || null);
     } catch (err) {
       console.error("POS menu loading error:", err);
       setError(
         err.response?.data?.message ||
-          "Unable to load the menu. Please try again."
+          "Unable to load the menu. Please try again.",
       );
       setCategories([]);
       setMenuItems([]);
+      setUpiSettings(null);
     } finally {
       setLoading(false);
     }
@@ -139,7 +142,7 @@ function POS() {
       setTables([]);
       setError(
         err.response?.data?.message ||
-          "Unable to load dining tables. Please try again."
+          "Unable to load dining tables. Please try again.",
       );
     } finally {
       setTablesLoading(false);
@@ -166,15 +169,13 @@ function POS() {
       const searchText = search.toLowerCase();
 
       const matchesSearch =
-        itemName.includes(searchText) ||
-        description.includes(searchText);
+        itemName.includes(searchText) || description.includes(searchText);
 
       const matchesCategory =
         activeCategory === "all" ||
         String(item.category_id) === String(activeCategory);
 
-      const matchesFood =
-        foodFilter === "ALL" || item.food_type === foodFilter;
+      const matchesFood = foodFilter === "ALL" || item.food_type === foodFilter;
 
       return matchesSearch && matchesCategory && matchesFood;
     });
@@ -183,14 +184,14 @@ function POS() {
   const addToCart = (item) => {
     setCart((currentCart) => {
       const existing = currentCart.find(
-        (cartItem) => cartItem.menu_item_id === item.id
+        (cartItem) => cartItem.menu_item_id === item.id,
       );
 
       if (existing) {
         return currentCart.map((cartItem) =>
           cartItem.menu_item_id === item.id
             ? { ...cartItem, quantity: cartItem.quantity + 1 }
-            : cartItem
+            : cartItem,
         );
       }
 
@@ -219,31 +220,24 @@ function POS() {
                 ...item,
                 quantity: Math.max(0, item.quantity + change),
               }
-            : item
+            : item,
         )
-        .filter((item) => item.quantity > 0)
+        .filter((item) => item.quantity > 0),
     );
   };
 
   const removeFromCart = (itemId) => {
     setCart((currentCart) =>
-      currentCart.filter((item) => item.menu_item_id !== itemId)
+      currentCart.filter((item) => item.menu_item_id !== itemId),
     );
   };
 
   const subtotal = useMemo(
-    () =>
-      cart.reduce(
-        (total, item) => total + item.price * item.quantity,
-        0
-      ),
-    [cart]
+    () => cart.reduce((total, item) => total + item.price * item.quantity, 0),
+    [cart],
   );
 
-  const discountAmount = Math.min(
-    subtotal,
-    Math.max(0, Number(discount) || 0)
-  );
+  const discountAmount = Math.min(subtotal, Math.max(0, Number(discount) || 0));
 
   // Allocate discount proportionally across items before GST.
   const taxAmount = useMemo(() => {
@@ -266,9 +260,7 @@ function POS() {
 
       const taxablePaise = Math.max(0, linePaise - lineDiscount);
 
-      const itemTaxPaise = Math.round(
-        (taxablePaise * item.gst_rate) / 100
-      );
+      const itemTaxPaise = Math.round((taxablePaise * item.gst_rate) / 100);
 
       return totalTax + itemTaxPaise / 100;
     }, 0);
@@ -276,7 +268,7 @@ function POS() {
 
   const grandTotal = Math.max(
     0,
-    Math.round((subtotal - discountAmount + taxAmount) * 100) / 100
+    Math.round((subtotal - discountAmount + taxAmount) * 100) / 100,
   );
 
   // Keep the payment input synchronized with the current cart total.
@@ -285,10 +277,30 @@ function POS() {
     setPaymentAmount(grandTotal > 0 ? grandTotal.toFixed(2) : "");
   }, [grandTotal]);
 
-  const itemCount = cart.reduce(
-    (total, item) => total + item.quantity,
-    0
-  );
+  const itemCount = cart.reduce((total, item) => total + item.quantity, 0);
+
+  // UPI configuration
+  const upiEnabled = Number(upiSettings?.upi_enabled) === 1;
+
+  const upiId = upiSettings?.upi_id || "";
+
+  const upiPayeeName =
+    upiSettings?.upi_payee_name || branch?.branch_name || "Restaurant";
+
+  // Use the entered payment amount, or the full bill amount.
+  const upiAmount = Number(paymentAmount || grandTotal);
+
+  // Create a dynamic UPI payment URI.
+  const upiPaymentUri =
+    upiEnabled && upiId && upiAmount > 0
+      ? `upi://pay?${new URLSearchParams({
+          pa: upiId,
+          pn: upiPayeeName,
+          am: upiAmount.toFixed(2),
+          cu: "INR",
+          tn: "Restaurant Order Payment",
+        }).toString()}`
+      : "";
 
   const changePaymentMethod = (method) => {
     setPaymentMethod(method);
@@ -301,11 +313,11 @@ function POS() {
   };
 
   const availableTables = tables.filter(
-    (table) => table.status === "AVAILABLE" && Number(table.is_active) !== 0
+    (table) => table.status === "AVAILABLE" && Number(table.is_active) !== 0,
   );
 
   const selectedTable = tables.find(
-    (table) => String(table.id) === String(selectedTableId)
+    (table) => String(table.id) === String(selectedTableId),
   );
 
   const clearCart = () => {
@@ -360,8 +372,7 @@ function POS() {
     try {
       const orderBody = {
         branch_id: Number(branchId),
-        table_id:
-          orderType === "DINE_IN" ? Number(selectedTableId) : null,
+        table_id: orderType === "DINE_IN" ? Number(selectedTableId) : null,
         order_type: orderType,
         customer_name: customerName.trim() || null,
         customer_phone: customerPhone.trim() || null,
@@ -387,7 +398,7 @@ function POS() {
 
       if (!response.data?.success) {
         throw new Error(
-          response.data?.message || "Unable to create the order."
+          response.data?.message || "Unable to create the order.",
         );
       }
 
@@ -409,7 +420,7 @@ function POS() {
 
         try {
           const invoiceResponse = await api.get(
-            `/pos/orders/${orderId}/invoice`
+            `/pos/orders/${orderId}/invoice`,
           );
 
           if (invoiceResponse.data?.success && invoiceResponse.data?.invoice) {
@@ -421,14 +432,14 @@ function POS() {
           console.error("Invoice loading error:", invoiceErr);
           setInvoiceError(
             invoiceErr.response?.data?.message ||
-              "Order was created, but invoice details could not be loaded."
+              "Order was created, but invoice details could not be loaded.",
           );
         } finally {
           setInvoiceLoading(false);
         }
       } else {
         setInvoiceError(
-          "Order was created, but its ID was not returned by the server."
+          "Order was created, but its ID was not returned by the server.",
         );
       }
 
@@ -447,7 +458,7 @@ function POS() {
       setError(
         err.response?.data?.message ||
           err.message ||
-          "Unable to create the order. Please try again."
+          "Unable to create the order. Please try again.",
       );
     } finally {
       setSubmitting(false);
@@ -542,14 +553,10 @@ function POS() {
           <div className="pos-menu-heading">
             <div>
               <h2>Choose your items</h2>
-              <p>
-                {branch?.branch_name || "Selected branch"} menu
-              </p>
+              <p>{branch?.branch_name || "Selected branch"} menu</p>
             </div>
 
-            <span className="pos-menu-count">
-              {filteredItems.length} items
-            </span>
+            <span className="pos-menu-count">{filteredItems.length} items</span>
           </div>
 
           <div className="pos-search">
@@ -613,9 +620,7 @@ function POS() {
               <button
                 key={category.id}
                 className={
-                  String(activeCategory) === String(category.id)
-                    ? "active"
-                    : ""
+                  String(activeCategory) === String(category.id) ? "active" : ""
                 }
                 onClick={() => setActiveCategory(String(category.id))}
               >
@@ -640,7 +645,7 @@ function POS() {
             <div className="pos-items-grid">
               {filteredItems.map((item) => {
                 const inCart = cart.find(
-                  (cartItem) => cartItem.menu_item_id === item.id
+                  (cartItem) => cartItem.menu_item_id === item.id,
                 );
 
                 return (
@@ -817,9 +822,7 @@ function POS() {
                   <div className="pos-cart-item-actions">
                     <div className="pos-quantity-control">
                       <button
-                        onClick={() =>
-                          updateQuantity(item.menu_item_id, -1)
-                        }
+                        onClick={() => updateQuantity(item.menu_item_id, -1)}
                         aria-label="Decrease quantity"
                       >
                         <Minus size={13} />
@@ -828,9 +831,7 @@ function POS() {
                       <span>{item.quantity}</span>
 
                       <button
-                        onClick={() =>
-                          updateQuantity(item.menu_item_id, 1)
-                        }
+                        onClick={() => updateQuantity(item.menu_item_id, 1)}
                         aria-label="Increase quantity"
                       >
                         <Plus size={13} />
@@ -914,8 +915,63 @@ function POS() {
               </button>
             </div>
 
+            {paymentMethod === "UPI" && (
+              <div className="pos-upi-panel">
+                {upiEnabled && upiId && upiPaymentUri ? (
+                  <>
+                    <div className="pos-upi-heading">
+                      <Smartphone size={19} />
+                      <div>
+                        <strong>Scan and Pay</strong>
+                        <span>Use any UPI payment app</span>
+                      </div>
+                    </div>
+
+                    <div className="pos-upi-qr">
+                      <QRCodeSVG
+                        value={upiPaymentUri}
+                        size={190}
+                        level="H"
+                        includeMargin
+                      />
+                    </div>
+
+                    <div className="pos-upi-amount">
+                      <span>Amount to pay</span>
+                      <strong>{formatCurrency(upiAmount)}</strong>
+                    </div>
+
+                    <div className="pos-upi-details">
+                      <span>Payee name</span>
+                      <strong>{upiPayeeName}</strong>
+
+                      <span>UPI ID</span>
+                      <strong>{upiId}</strong>
+                    </div>
+
+                    <div className="pos-upi-instruction">
+                      <CheckCircle2 size={16} />
+                      Verify the payment in your UPI app before placing the
+                      order.
+                    </div>
+                  </>
+                ) : (
+                  <div className="pos-upi-unavailable">
+                    <Smartphone size={25} />
+                    <strong>UPI is not configured</strong>
+                    <p>
+                      Please add a valid UPI ID and enable UPI payments in
+                      Restaurant Settings.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
             <label className="pos-payment-label" htmlFor="pos-payment">
-              Amount received (₹)
+              {paymentMethod === "UPI"
+                ? "UPI amount to collect (₹)"
+                : "Amount received (₹)"}
             </label>
 
             <input
@@ -931,7 +987,9 @@ function POS() {
             />
 
             <p className="pos-payment-hint">
-              Amount need to pay.
+              {paymentMethod === "UPI"
+                ? "Make sure the payment is received before placing the order."
+                : "Amount to be collected from the customer."}
             </p>
           </div>
 
@@ -942,8 +1000,7 @@ function POS() {
               submitting ||
               loading ||
               cart.length === 0 ||
-              (orderType === "DINE_IN" &&
-                (!selectedTableId || tablesLoading))
+              (orderType === "DINE_IN" && (!selectedTableId || tablesLoading))
             }
           >
             {submitting ? (
@@ -1015,8 +1072,8 @@ function POS() {
               <strong>
                 {formatCurrency(
                   invoiceData?.grand_total ??
-                  completedOrder?.grand_total ??
-                  grandTotal
+                    completedOrder?.grand_total ??
+                    grandTotal,
                 )}
               </strong>
             </div>

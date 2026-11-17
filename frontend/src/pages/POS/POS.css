@@ -960,3 +960,133 @@
 .pos-add-button {
   cursor: pointer;
 }
+
+
+/* =========================================
+   UPI PAYMENT QR PANEL
+========================================= */
+
+.pos-upi-panel {
+  margin-top: 14px;
+  padding: 16px;
+  background: #f5faf6;
+  border: 1px solid #dceee0;
+  border-radius: 12px;
+}
+
+.pos-upi-heading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #16834b;
+}
+
+.pos-upi-heading div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pos-upi-heading strong {
+  color: #254332;
+  font-size: 13px;
+}
+
+.pos-upi-heading span {
+  color: #849188;
+  font-size: 10px;
+}
+
+.pos-upi-qr {
+  display: flex;
+  justify-content: center;
+  margin: 16px auto;
+  padding: 12px;
+  width: fit-content;
+  background: #fff;
+  border: 1px solid #e4ece5;
+  border-radius: 10px;
+}
+
+.pos-upi-qr svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.pos-upi-amount {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 12px 0;
+  border-bottom: 1px dashed #d7e5d9;
+}
+
+.pos-upi-amount span {
+  color: #819087;
+  font-size: 11px;
+}
+
+.pos-upi-amount strong {
+  color: #16834b;
+  font-size: 24px;
+  font-weight: 800;
+}
+
+.pos-upi-details {
+  display: grid;
+  grid-template-columns: 85px minmax(0, 1fr);
+  gap: 9px;
+  margin-top: 13px;
+  font-size: 11px;
+}
+
+.pos-upi-details span {
+  color: #819087;
+}
+
+.pos-upi-details strong {
+  overflow-wrap: anywhere;
+  color: #344b3b;
+  text-align: right;
+}
+
+.pos-upi-instruction {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 14px;
+  padding: 10px;
+  color: #267647;
+  background: #e8f6eb;
+  border-radius: 8px;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.pos-upi-instruction svg {
+  flex-shrink: 0;
+}
+
+.pos-upi-unavailable {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 8px;
+  color: #a56b27;
+  text-align: center;
+}
+
+.pos-upi-unavailable strong {
+  font-size: 13px;
+}
+
+.pos-upi-unavailable p {
+  margin: 0;
+  color: #829087;
+  font-size: 11px;
+  line-height: 1.5;
+}
