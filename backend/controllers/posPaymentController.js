@@ -1,12 +1,11 @@
-
-const db = require('../config/db');
-const crypto = require('crypto');
-const Razorpay = require('razorpay');
+const db = require("../config/db");
+const crypto = require("crypto");
+const Razorpay = require("razorpay");
 
 const toPaise = (value) => Math.round(Number(value) * 100);
 const fromPaise = (value) => (value / 100).toFixed(2);
 
-const allowedRoles = ['owner', 'admin', 'manager', 'cashier'];
+const allowedRoles = ["owner", "admin", "manager", "cashier"];
 
 function getRazorpay() {
   const keyId = process.env.RAZORPAY_KEY_ID;
@@ -14,7 +13,7 @@ function getRazorpay() {
 
   if (!keyId || !keySecret) {
     const error = new Error(
-      'Online card payments are not configured. Add Razorpay API keys to backend/.env.'
+      "Online card payments are not configured. Add Razorpay API keys to backend/.env.",
     );
     error.statusCode = 503;
     throw error;
@@ -23,10 +22,10 @@ function getRazorpay() {
   return {
     client: new Razorpay({
       key_id: keyId,
-      key_secret: keySecret
+      key_secret: keySecret,
     }),
     keyId,
-    keySecret
+    keySecret,
   };
 }
 
@@ -36,15 +35,12 @@ async function getAuthorizedOrder(userId, orderId) {
      FROM restaurant_memberships
      WHERE user_id = ? AND status = 'active'
      ORDER BY id ASC LIMIT 1`,
-    [userId]
+    [userId],
   );
 
-  if (
-    !memberships.length ||
-    !allowedRoles.includes(memberships[0].role)
-  ) {
+  if (!memberships.length || !allowedRoles.includes(memberships[0].role)) {
     const error = new Error(
-      'You do not have permission to collect this payment.'
+      "You do not have permission to collect this payment.",
     );
     error.statusCode = 403;
     throw error;
@@ -58,21 +54,19 @@ async function getAuthorizedOrder(userId, orderId) {
      FROM orders
      WHERE id = ? AND restaurant_id = ?
      LIMIT 1`,
-    [orderId, membership.restaurant_id]
+    [orderId, membership.restaurant_id],
   );
 
   if (!orders.length) {
-    const error = new Error('Order not found.');
+    const error = new Error("Order not found.");
     error.statusCode = 404;
     throw error;
   }
 
   const order = orders[0];
 
-  if (order.order_status === 'CANCELLED') {
-    const error = new Error(
-      'Cancelled orders cannot accept payments.'
-    );
+  if (order.order_status === "CANCELLED") {
+    const error = new Error("Cancelled orders cannot accept payments.");
     error.statusCode = 409;
     throw error;
   }
@@ -81,9 +75,7 @@ async function getAuthorizedOrder(userId, orderId) {
     membership.branch_id !== null &&
     Number(membership.branch_id) !== Number(order.branch_id)
   ) {
-    const error = new Error(
-      'You do not have access to this order branch.'
-    );
+    const error = new Error("You do not have access to this order branch.");
     error.statusCode = 403;
     throw error;
   }
@@ -95,18 +87,18 @@ async function updateOrderPaymentTotals(
   connection,
   restaurantId,
   branchId,
-  orderId
+  orderId,
 ) {
   const [rows] = await connection.execute(
     `SELECT grand_total
      FROM orders
      WHERE id = ? AND restaurant_id = ? AND branch_id = ?
      FOR UPDATE`,
-    [orderId, restaurantId, branchId]
+    [orderId, restaurantId, branchId],
   );
 
   if (!rows.length) {
-    throw new Error('Order not found while updating payment totals.');
+    throw new Error("Order not found while updating payment totals.");
   }
 
   const [payments] = await connection.execute(
@@ -116,24 +108,20 @@ async function updateOrderPaymentTotals(
        AND branch_id = ?
        AND order_id = ?
        AND payment_status = 'SUCCESS'`,
-    [restaurantId, branchId, orderId]
+    [restaurantId, branchId, orderId],
   );
 
   const totalPaise = toPaise(rows[0].grand_total);
   const paidPaise = toPaise(payments[0].paid);
 
   if (paidPaise > totalPaise) {
-    throw new Error('Collected payments exceed the order total.');
+    throw new Error("Collected payments exceed the order total.");
   }
 
   const balancePaise = totalPaise - paidPaise;
 
   const status =
-    paidPaise === 0
-      ? 'UNPAID'
-      : balancePaise === 0
-        ? 'PAID'
-        : 'PARTIAL';
+    paidPaise === 0 ? "UNPAID" : balancePaise === 0 ? "PAID" : "PARTIAL";
 
   await connection.execute(
     `UPDATE orders
@@ -156,14 +144,14 @@ async function updateOrderPaymentTotals(
       status,
       orderId,
       restaurantId,
-      branchId
-    ]
+      branchId,
+    ],
   );
 
   return {
     amount_paid: fromPaise(paidPaise),
     balance_due: fromPaise(balancePaise),
-    payment_status: status
+    payment_status: status,
   };
 }
 
@@ -186,12 +174,14 @@ exports.createRazorpayOrder = async (req, res) => {
     ) {
       return res.status(400).json({
         success: false,
-        message: 'Enter a valid order and card payment amount.'
+        message: "Enter a valid order and card payment amount.",
       });
     }
 
-    const { membership, order } =
-      await getAuthorizedOrder(req.user.userId, orderId);
+    const { membership, order } = await getAuthorizedOrder(
+      req.user.userId,
+      orderId,
+    );
 
     const amountPaise = toPaise(amount);
     const balancePaise = toPaise(order.balance_due);
@@ -199,7 +189,7 @@ exports.createRazorpayOrder = async (req, res) => {
     if (amountPaise > balancePaise) {
       return res.status(400).json({
         success: false,
-        message: 'Card amount cannot exceed the remaining balance.'
+        message: "Card amount cannot exceed the remaining balance.",
       });
     }
 
@@ -207,12 +197,12 @@ exports.createRazorpayOrder = async (req, res) => {
 
     const gatewayOrder = await client.orders.create({
       amount: amountPaise,
-      currency: 'INR',
+      currency: "INR",
       receipt: `pos_${orderId}_${crypto.randomUUID().slice(0, 8)}`,
       notes: {
         pos_order_id: String(orderId),
-        restaurant_id: String(membership.restaurant_id)
-      }
+        restaurant_id: String(membership.restaurant_id),
+      },
     });
 
     await db.execute(
@@ -242,8 +232,8 @@ exports.createRazorpayOrder = async (req, res) => {
         fromPaise(amountPaise),
         gatewayOrder.id,
         req.user.userId,
-        gatewayOrder.id
-      ]
+        gatewayOrder.id,
+      ],
     );
 
     return res.status(201).json({
@@ -252,19 +242,17 @@ exports.createRazorpayOrder = async (req, res) => {
       amount: gatewayOrder.amount,
       currency: gatewayOrder.currency,
       razorpay_order_id: gatewayOrder.id,
-      restaurant_name:
-        process.env.PAYMENT_BRAND_NAME || 'Restaurant',
-      order_id: orderId
+      restaurant_name: process.env.PAYMENT_BRAND_NAME || "Restaurant",
+      order_id: orderId,
     });
-
   } catch (error) {
-    console.error('Create Razorpay order error:', error);
+    console.error("Create Razorpay order error:", error);
 
     return res.status(error.statusCode || 500).json({
       success: false,
       message: error.statusCode
         ? error.message
-        : 'Unable to start online card payment.'
+        : "Unable to start online card payment.",
     });
   }
 };
@@ -281,25 +269,25 @@ exports.verifyRazorpayPayment = async (req, res) => {
     const {
       razorpay_order_id: gatewayOrderId,
       razorpay_payment_id: gatewayPaymentId,
-      razorpay_signature: signature
+      razorpay_signature: signature,
     } = req.body;
 
     if (!gatewayOrderId || !gatewayPaymentId || !signature) {
       return res.status(400).json({
         success: false,
-        message: 'Missing Razorpay payment verification details.'
+        message: "Missing Razorpay payment verification details.",
       });
     }
 
     const { client, keySecret } = getRazorpay();
 
     const expected = crypto
-      .createHmac('sha256', keySecret)
+      .createHmac("sha256", keySecret)
       .update(`${gatewayOrderId}|${gatewayPaymentId}`)
-      .digest('hex');
+      .digest("hex");
 
-    const expectedBuffer = Buffer.from(expected, 'utf8');
-    const receivedBuffer = Buffer.from(String(signature), 'utf8');
+    const expectedBuffer = Buffer.from(expected, "utf8");
+    const receivedBuffer = Buffer.from(String(signature), "utf8");
 
     if (
       expectedBuffer.length !== receivedBuffer.length ||
@@ -307,7 +295,7 @@ exports.verifyRazorpayPayment = async (req, res) => {
     ) {
       return res.status(400).json({
         success: false,
-        message: 'Payment signature verification failed.'
+        message: "Payment signature verification failed.",
       });
     }
 
@@ -318,13 +306,13 @@ exports.verifyRazorpayPayment = async (req, res) => {
        WHERE op.provider_order_id = ?
          AND op.payment_provider = 'RAZORPAY'
        LIMIT 1`,
-      [gatewayOrderId]
+      [gatewayOrderId],
     );
 
     if (!paymentRows.length) {
       return res.status(404).json({
         success: false,
-        message: 'Payment attempt not found.'
+        message: "Payment attempt not found.",
       });
     }
 
@@ -332,32 +320,28 @@ exports.verifyRazorpayPayment = async (req, res) => {
 
     const { membership } = await getAuthorizedOrder(
       req.user.userId,
-      payment.order_id
+      payment.order_id,
     );
 
-    if (
-      Number(membership.restaurant_id) !==
-      Number(payment.restaurant_id)
-    ) {
+    if (Number(membership.restaurant_id) !== Number(payment.restaurant_id)) {
       return res.status(403).json({
         success: false,
-        message: 'Payment does not belong to your restaurant.'
+        message: "Payment does not belong to your restaurant.",
       });
     }
 
-    const providerPayment =
-      await client.payments.fetch(gatewayPaymentId);
+    const providerPayment = await client.payments.fetch(gatewayPaymentId);
 
     if (
       providerPayment.order_id !== gatewayOrderId ||
-      providerPayment.status !== 'captured' ||
-      providerPayment.currency !== 'INR' ||
+      providerPayment.status !== "captured" ||
+      providerPayment.currency !== "INR" ||
       Number(providerPayment.amount) !== toPaise(payment.amount)
     ) {
       return res.status(409).json({
         success: false,
         message:
-          'Captured card payment does not match this POS payment attempt.'
+          "Captured card payment does not match this POS payment attempt.",
       });
     }
 
@@ -370,14 +354,14 @@ exports.verifyRazorpayPayment = async (req, res) => {
        WHERE provider_order_id = ?
          AND payment_provider = 'RAZORPAY'
        FOR UPDATE`,
-      [gatewayOrderId]
+      [gatewayOrderId],
     );
 
     if (!lockedPayments.length) {
-      throw new Error('Payment attempt no longer exists.');
+      throw new Error("Payment attempt no longer exists.");
     }
 
-    if (lockedPayments[0].payment_status !== 'SUCCESS') {
+    if (lockedPayments[0].payment_status !== "SUCCESS") {
       await connection.execute(
         `UPDATE order_payments
          SET payment_status = 'SUCCESS',
@@ -388,12 +372,7 @@ exports.verifyRazorpayPayment = async (req, res) => {
                'Razorpay payment captured and signature verified',
              paid_at = NOW()
          WHERE id = ?`,
-        [
-          gatewayPaymentId,
-          gatewayPaymentId,
-          signature,
-          lockedPayments[0].id
-        ]
+        [gatewayPaymentId, gatewayPaymentId, signature, lockedPayments[0].id],
       );
     }
 
@@ -401,32 +380,30 @@ exports.verifyRazorpayPayment = async (req, res) => {
       connection,
       payment.restaurant_id,
       payment.branch_id,
-      payment.order_id
+      payment.order_id,
     );
 
     await connection.commit();
 
     return res.json({
       success: true,
-      message: 'Card payment verified successfully.',
+      message: "Card payment verified successfully.",
       order_id: payment.order_id,
-      ...totals
+      ...totals,
     });
-
   } catch (error) {
     if (connection) {
       await connection.rollback().catch(() => {});
     }
 
-    console.error('Verify Razorpay payment error:', error);
+    console.error("Verify Razorpay payment error:", error);
 
     return res.status(error.statusCode || 500).json({
       success: false,
       message: error.statusCode
         ? error.message
-        : 'Unable to verify card payment.'
+        : "Unable to verify card payment.",
     });
-
   } finally {
     if (connection) connection.release();
   }
@@ -444,13 +421,13 @@ exports.confirmTerminalPayment = async (req, res) => {
     const orderId = Number(req.body.order_id);
     const amount = Number(req.body.amount);
 
-    const reference = String(
-      req.body.terminal_reference || ''
-    ).trim();
+    const reference = String(req.body.terminal_reference || "").trim();
 
     const terminalName = String(
-      req.body.terminal_name || 'External card machine'
-    ).trim().slice(0, 100);
+      req.body.terminal_name || "External card machine",
+    )
+      .trim()
+      .slice(0, 100);
 
     if (
       !Number.isSafeInteger(orderId) ||
@@ -464,19 +441,21 @@ exports.confirmTerminalPayment = async (req, res) => {
       return res.status(400).json({
         success: false,
         message:
-          'Enter a valid amount and the transaction reference shown by the card machine.'
+          "Enter a valid amount and the transaction reference shown by the card machine.",
       });
     }
 
-    const { membership, order } =
-      await getAuthorizedOrder(req.user.userId, orderId);
+    const { membership, order } = await getAuthorizedOrder(
+      req.user.userId,
+      orderId,
+    );
 
     const amountPaise = toPaise(amount);
 
     if (amountPaise > toPaise(order.balance_due)) {
       return res.status(400).json({
         success: false,
-        message: 'Card amount cannot exceed the remaining balance.'
+        message: "Card amount cannot exceed the remaining balance.",
       });
     }
 
@@ -490,12 +469,12 @@ exports.confirmTerminalPayment = async (req, res) => {
          AND payment_provider = 'EXTERNAL_TERMINAL'
          AND provider_payment_id = ?
        LIMIT 1 FOR UPDATE`,
-      [membership.restaurant_id, reference]
+      [membership.restaurant_id, reference],
     );
 
     if (duplicates.length) {
       const error = new Error(
-        'This terminal transaction reference has already been used.'
+        "This terminal transaction reference has already been used.",
       );
       error.statusCode = 409;
       throw error;
@@ -528,15 +507,15 @@ exports.confirmTerminalPayment = async (req, res) => {
         reference,
         `${terminalName}: cashier confirmed approval on physical terminal`,
         req.user.userId,
-        reference
-      ]
+        reference,
+      ],
     );
 
     const totals = await updateOrderPaymentTotals(
       connection,
       membership.restaurant_id,
       order.branch_id,
-      orderId
+      orderId,
     );
 
     await connection.commit();
@@ -544,25 +523,176 @@ exports.confirmTerminalPayment = async (req, res) => {
     return res.status(201).json({
       success: true,
       message:
-        'Terminal payment recorded. Keep the terminal receipt for reconciliation.',
+        "Terminal payment recorded. Keep the terminal receipt for reconciliation.",
       order_id: orderId,
-      ...totals
+      ...totals,
     });
-
   } catch (error) {
     if (connection) {
       await connection.rollback().catch(() => {});
     }
 
-    console.error('Confirm terminal payment error:', error);
+    console.error("Confirm terminal payment error:", error);
 
     return res.status(error.statusCode || 500).json({
       success: false,
       message: error.statusCode
         ? error.message
-        : 'Unable to record terminal payment.'
+        : "Unable to record terminal payment.",
     });
+  } finally {
+    if (connection) connection.release();
+  }
+};
 
+// ========================================
+// MANUAL UPI PAYMENT CONFIRMATION
+// POST /api/pos/payments/upi/confirm
+// ========================================
+
+exports.confirmUpiPayment = async (req, res) => {
+  let connection;
+
+  try {
+    const orderId = Number(req.body.order_id);
+    const paymentId = Number(req.body.payment_id);
+    const reference = String(req.body.utr || "").trim();
+
+    if (
+      !Number.isSafeInteger(orderId) ||
+      orderId <= 0 ||
+      !Number.isSafeInteger(paymentId) ||
+      paymentId <= 0 ||
+      reference.length < 3 ||
+      reference.length > 150
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Enter a valid order, payment and UPI UTR reference.",
+      });
+    }
+
+    const { membership, order } = await getAuthorizedOrder(
+      req.user.userId,
+      orderId,
+    );
+
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+
+    // Lock the order before confirming its payment.
+    const [lockedOrders] = await connection.execute(
+      `SELECT id, grand_total
+       FROM orders
+       WHERE id = ?
+         AND restaurant_id = ?
+         AND branch_id = ?
+       FOR UPDATE`,
+      [orderId, membership.restaurant_id, order.branch_id],
+    );
+
+    if (!lockedOrders.length) {
+      const error = new Error("Order not found.");
+      error.statusCode = 404;
+      throw error;
+    }
+
+    // Lock the exact pending UPI payment.
+    const [payments] = await connection.execute(
+      `SELECT id, amount, payment_status
+       FROM order_payments
+       WHERE id = ?
+         AND restaurant_id = ?
+         AND branch_id = ?
+         AND order_id = ?
+         AND payment_method = 'UPI'
+       FOR UPDATE`,
+      [paymentId, membership.restaurant_id, order.branch_id, orderId],
+    );
+
+    if (!payments.length) {
+      const error = new Error("UPI payment attempt not found.");
+      error.statusCode = 404;
+      throw error;
+    }
+
+    const payment = payments[0];
+
+    if (payment.payment_status !== "PENDING") {
+      const error = new Error(
+        `This UPI payment is already ${payment.payment_status}.`,
+      );
+      error.statusCode = 409;
+      throw error;
+    }
+
+    // Check whether this UTR has already been used.
+    const [duplicates] = await connection.execute(
+      `SELECT id
+       FROM order_payments
+       WHERE restaurant_id = ?
+         AND payment_provider = 'MANUAL_UPI'
+         AND provider_payment_id = ?
+       LIMIT 1`,
+      [membership.restaurant_id, reference],
+    );
+
+    if (duplicates.length) {
+      const error = new Error(
+        "This UPI transaction reference has already been used.",
+      );
+      error.statusCode = 409;
+      throw error;
+    }
+
+    // Cashier confirms this only after checking the merchant UPI app.
+    await connection.execute(
+      `UPDATE order_payments
+       SET payment_status = 'SUCCESS',
+           transaction_reference = ?,
+           payment_provider = 'MANUAL_UPI',
+           provider_payment_id = ?,
+           payment_notes = 'Manually confirmed by cashier after checking merchant UPI account',
+           paid_at = NOW()
+       WHERE id = ?
+         AND payment_status = 'PENDING'`,
+      [reference, reference, paymentId],
+    );
+
+    const totals = await updateOrderPaymentTotals(
+      connection,
+      membership.restaurant_id,
+      order.branch_id,
+      orderId,
+    );
+
+    await connection.commit();
+
+    return res.json({
+      success: true,
+      message: "UPI payment confirmed successfully.",
+      order_id: orderId,
+      payment_id: paymentId,
+      transaction_reference: reference,
+      ...totals,
+    });
+  } catch (error) {
+    if (connection) {
+      await connection.rollback().catch(() => {});
+    }
+
+    console.error("Confirm UPI payment error:", error);
+
+    return res
+      .status(error.statusCode || (error.code === "ER_DUP_ENTRY" ? 409 : 500))
+      .json({
+        success: false,
+        message: error.statusCode
+          ? error.message
+          : error.code === "ER_DUP_ENTRY"
+            ? "This UPI transaction reference has already been used."
+            : "Unable to confirm UPI payment.",
+      });
   } finally {
     if (connection) connection.release();
   }
@@ -577,33 +707,31 @@ exports.razorpayWebhook = async (req, res) => {
   let connection;
 
   try {
-    const webhookSecret =
-      process.env.RAZORPAY_WEBHOOK_SECRET;
+    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
 
     if (!webhookSecret) {
       return res.status(503).json({
         success: false,
-        message: 'Razorpay webhook secret is not configured.'
+        message: "Razorpay webhook secret is not configured.",
       });
     }
 
     if (!Buffer.isBuffer(req.body)) {
       return res.status(400).json({
         success: false,
-        message: 'Expected raw webhook request body.'
+        message: "Expected raw webhook request body.",
       });
     }
 
-    const signature =
-      req.get('x-razorpay-signature') || '';
+    const signature = req.get("x-razorpay-signature") || "";
 
     const expected = crypto
-      .createHmac('sha256', webhookSecret)
+      .createHmac("sha256", webhookSecret)
       .update(req.body)
-      .digest('hex');
+      .digest("hex");
 
-    const expectedBuffer = Buffer.from(expected, 'utf8');
-    const receivedBuffer = Buffer.from(signature, 'utf8');
+    const expectedBuffer = Buffer.from(expected, "utf8");
+    const receivedBuffer = Buffer.from(signature, "utf8");
 
     if (
       !signature ||
@@ -612,26 +740,25 @@ exports.razorpayWebhook = async (req, res) => {
     ) {
       return res.status(400).json({
         success: false,
-        message: 'Invalid Razorpay webhook signature.'
+        message: "Invalid Razorpay webhook signature.",
       });
     }
 
-    const event = JSON.parse(req.body.toString('utf8'));
+    const event = JSON.parse(req.body.toString("utf8"));
 
-    if (event.event !== 'payment.captured') {
+    if (event.event !== "payment.captured") {
       return res.status(200).json({
         success: true,
-        received: true
+        received: true,
       });
     }
 
-    const providerPayment =
-      event.payload?.payment?.entity;
+    const providerPayment = event.payload?.payment?.entity;
 
     if (!providerPayment?.order_id || !providerPayment?.id) {
       return res.status(400).json({
         success: false,
-        message: 'Captured payment payload is incomplete.'
+        message: "Captured payment payload is incomplete.",
       });
     }
 
@@ -642,26 +769,26 @@ exports.razorpayWebhook = async (req, res) => {
        WHERE provider_order_id = ?
          AND payment_provider = 'RAZORPAY'
        LIMIT 1`,
-      [providerPayment.order_id]
+      [providerPayment.order_id],
     );
 
     if (!paymentRows.length) {
       return res.status(200).json({
         success: true,
-        received: true
+        received: true,
       });
     }
 
     const payment = paymentRows[0];
 
     if (
-      providerPayment.currency !== 'INR' ||
+      providerPayment.currency !== "INR" ||
       Number(providerPayment.amount) !== toPaise(payment.amount)
     ) {
       return res.status(400).json({
         success: false,
         message:
-          'Webhook payment amount does not match the POS payment attempt.'
+          "Webhook payment amount does not match the POS payment attempt.",
       });
     }
 
@@ -673,13 +800,10 @@ exports.razorpayWebhook = async (req, res) => {
        FROM order_payments
        WHERE id = ?
        FOR UPDATE`,
-      [payment.id]
+      [payment.id],
     );
 
-    if (
-      locked.length &&
-      locked[0].payment_status !== 'SUCCESS'
-    ) {
+    if (locked.length && locked[0].payment_status !== "SUCCESS") {
       await connection.execute(
         `UPDATE order_payments
          SET payment_status = 'SUCCESS',
@@ -688,11 +812,7 @@ exports.razorpayWebhook = async (req, res) => {
              payment_notes = 'Captured via Razorpay webhook',
              paid_at = NOW()
          WHERE id = ?`,
-        [
-          providerPayment.id,
-          providerPayment.id,
-          payment.id
-        ]
+        [providerPayment.id, providerPayment.id, payment.id],
       );
     }
 
@@ -700,14 +820,187 @@ exports.razorpayWebhook = async (req, res) => {
       connection,
       payment.restaurant_id,
       payment.branch_id,
-      payment.order_id
+      payment.order_id,
     );
 
     await connection.commit();
 
     return res.status(200).json({
       success: true,
-      received: true
+      received: true,
+    });
+  } catch (error) {
+    if (connection) {
+      await connection.rollback().catch(() => {});
+    }
+
+    console.error("Razorpay webhook error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to process Razorpay webhook.",
+    });
+  } finally {
+    if (connection) connection.release();
+  }
+};
+
+
+// ========================================
+// MANUAL UPI PAYMENT CONFIRMATION
+// POST /api/pos/payments/upi/confirm
+// ========================================
+
+// Records cashier confirmation after checking the credit
+// in the restaurant's merchant UPI app.
+// This is NOT automatic bank verification.
+
+exports.confirmUpiPayment = async (req, res) => {
+  let connection;
+
+  try {
+    const orderId = Number(req.body.order_id);
+    const paymentId = Number(req.body.payment_id);
+    const utr = String(req.body.utr || "").trim();
+
+    if (
+      !Number.isSafeInteger(orderId) ||
+      orderId <= 0 ||
+      !Number.isSafeInteger(paymentId) ||
+      paymentId <= 0 ||
+      utr.length < 6 ||
+      utr.length > 150
+    ) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Enter a valid order, payment and UPI UTR/reference number.",
+      });
+    }
+
+    const { membership, order } = await getAuthorizedOrder(
+      req.user.userId,
+      orderId
+    );
+
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+
+    // Lock the order to prevent simultaneous payment confirmations.
+    const [lockedOrders] = await connection.execute(
+      `SELECT id, restaurant_id, branch_id, order_status, grand_total
+       FROM orders
+       WHERE id = ?
+         AND restaurant_id = ?
+         AND branch_id = ?
+       FOR UPDATE`,
+      [orderId, membership.restaurant_id, order.branch_id]
+    );
+
+    if (
+      !lockedOrders.length ||
+      lockedOrders[0].order_status === "CANCELLED"
+    ) {
+      const error = new Error(
+        "Order not found or cannot accept payments."
+      );
+      error.statusCode = 409;
+      throw error;
+    }
+
+    // Find the pending UPI payment belonging to this order.
+    const [paymentRows] = await connection.execute(
+      `SELECT id, amount, payment_method, payment_status
+       FROM order_payments
+       WHERE id = ?
+         AND restaurant_id = ?
+         AND branch_id = ?
+         AND order_id = ?
+       FOR UPDATE`,
+      [
+        paymentId,
+        membership.restaurant_id,
+        order.branch_id,
+        orderId,
+      ]
+    );
+
+    if (!paymentRows.length) {
+      const error = new Error(
+        "Pending UPI payment was not found for this order."
+      );
+      error.statusCode = 404;
+      throw error;
+    }
+
+    const payment = paymentRows[0];
+
+    if (payment.payment_method !== "UPI") {
+      const error = new Error(
+        "The selected payment record is not a UPI payment."
+      );
+      error.statusCode = 409;
+      throw error;
+    }
+
+    if (payment.payment_status !== "PENDING") {
+      const error = new Error(
+        "This UPI payment is no longer pending."
+      );
+      error.statusCode = 409;
+      throw error;
+    }
+
+    // Prevent the same UTR from being used twice.
+    const [duplicateRows] = await connection.execute(
+      `SELECT id
+       FROM order_payments
+       WHERE restaurant_id = ?
+         AND payment_provider = 'MANUAL_UPI'
+         AND provider_payment_id = ?
+       LIMIT 1`,
+      [membership.restaurant_id, utr]
+    );
+
+    if (duplicateRows.length) {
+      const error = new Error(
+        "This UPI UTR/reference has already been used."
+      );
+      error.statusCode = 409;
+      throw error;
+    }
+
+    // Mark the pending payment as successful.
+    await connection.execute(
+      `UPDATE order_payments
+       SET payment_status = 'SUCCESS',
+           transaction_reference = ?,
+           payment_notes = 'Cashier manually confirmed credit in merchant UPI app',
+           paid_at = NOW(),
+           payment_provider = 'MANUAL_UPI',
+           provider_payment_id = ?
+       WHERE id = ?
+         AND payment_status = 'PENDING'`,
+      [utr, utr, paymentId]
+    );
+
+    // Recalculate amount_paid, balance_due and payment_status.
+    const totals = await updateOrderPaymentTotals(
+      connection,
+      membership.restaurant_id,
+      order.branch_id,
+      orderId
+    );
+
+    await connection.commit();
+
+    return res.json({
+      success: true,
+      message:
+        "UPI payment recorded after manual cashier confirmation.",
+      order_id: orderId,
+      payment_id: paymentId,
+      ...totals,
     });
 
   } catch (error) {
@@ -715,14 +1008,25 @@ exports.razorpayWebhook = async (req, res) => {
       await connection.rollback().catch(() => {});
     }
 
-    console.error('Razorpay webhook error:', error);
+    console.error("Confirm UPI payment error:", error);
 
-    return res.status(500).json({
+    if (error.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({
+        success: false,
+        message: "This UPI UTR/reference has already been used.",
+      });
+    }
+
+    return res.status(error.statusCode || 500).json({
       success: false,
-      message: 'Unable to process Razorpay webhook.'
+      message: error.statusCode
+        ? error.message
+        : "Unable to record the UPI payment confirmation.",
     });
 
   } finally {
-    if (connection) connection.release();
+    if (connection) {
+      connection.release();
+    }
   }
 };

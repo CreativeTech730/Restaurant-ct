@@ -1,3 +1,4 @@
+
 const db = require("../config/db");
 const crypto = require("crypto");
 
@@ -5,12 +6,10 @@ const crypto = require("crypto");
 // COMMON HELPERS
 // ==========================================
 
-// Convert rupees into integer paise for accurate calculations
 function toPaise(amount) {
   return Math.round(Number(amount) * 100);
 }
 
-// Convert integer paise into rupees
 function fromPaise(amount) {
   return (amount / 100).toFixed(2);
 }
@@ -32,7 +31,6 @@ exports.getPosMenu = async (req, res) => {
       });
     }
 
-    // Find active restaurant membership
     const [memberships] = await db.execute(
       `SELECT restaurant_id, branch_id, role
        FROM restaurant_memberships
@@ -40,7 +38,7 @@ exports.getPosMenu = async (req, res) => {
          AND status = 'active'
        ORDER BY id ASC
        LIMIT 1`,
-      [userId],
+      [userId]
     );
 
     if (memberships.length === 0) {
@@ -51,7 +49,6 @@ exports.getPosMenu = async (req, res) => {
     }
 
     const membership = memberships[0];
-
     const allowedRoles = ["owner", "admin", "manager", "cashier"];
 
     if (!allowedRoles.includes(membership.role)) {
@@ -61,7 +58,6 @@ exports.getPosMenu = async (req, res) => {
       });
     }
 
-    // Branch-assigned users cannot switch branches
     if (
       membership.branch_id !== null &&
       Number(membership.branch_id) !== branchId
@@ -72,7 +68,6 @@ exports.getPosMenu = async (req, res) => {
       });
     }
 
-    // Verify branch belongs to the restaurant
     const [branches] = await db.execute(
       `SELECT id, branch_code, branch_name, city
        FROM branches
@@ -80,7 +75,7 @@ exports.getPosMenu = async (req, res) => {
          AND restaurant_id = ?
          AND is_active = 1
        LIMIT 1`,
-      [branchId, membership.restaurant_id],
+      [branchId, membership.restaurant_id]
     );
 
     if (branches.length === 0) {
@@ -90,7 +85,6 @@ exports.getPosMenu = async (req, res) => {
       });
     }
 
-    // Load available menu items and branch-specific prices
     const [items] = await db.execute(
       `SELECT
           mi.id,
@@ -121,28 +115,24 @@ exports.getPosMenu = async (req, res) => {
           mc.display_order ASC,
           mi.display_order ASC,
           mi.item_name ASC`,
-      [branchId, membership.restaurant_id],
+      [branchId, membership.restaurant_id]
     );
 
-    // Load active categories
     const [categories] = await db.execute(
       `SELECT id, category_name, description, display_order
        FROM menu_categories
        WHERE restaurant_id = ?
          AND is_active = 1
        ORDER BY display_order ASC, category_name ASC`,
-      [membership.restaurant_id],
+      [membership.restaurant_id]
     );
-    // Load restaurant UPI payment settings
+
     const [upiSettings] = await db.execute(
-      `SELECT
-      upi_id,
-      upi_payee_name,
-      upi_enabled
-   FROM restaurants
-   WHERE id = ?
-   LIMIT 1`,
-      [membership.restaurant_id],
+      `SELECT upi_id, upi_payee_name, upi_enabled
+       FROM restaurants
+       WHERE id = ?
+       LIMIT 1`,
+      [membership.restaurant_id]
     );
 
     return res.json({
@@ -210,7 +200,6 @@ exports.createOrder = async (req, res) => {
       });
     }
 
-    // Dine-in orders must have a valid table. Other order types must not.
     const tableId =
       table_id === undefined || table_id === null || table_id === ""
         ? null
@@ -240,7 +229,6 @@ exports.createOrder = async (req, res) => {
       });
     }
 
-    // Validate each cart item
     const menuItemIds = [];
 
     for (const item of items) {
@@ -264,7 +252,6 @@ exports.createOrder = async (req, res) => {
       menuItemIds.push(itemId);
     }
 
-    // Prevent duplicate menu item IDs in the same cart
     if (new Set(menuItemIds).size !== menuItemIds.length) {
       return res.status(400).json({
         success: false,
@@ -272,7 +259,6 @@ exports.createOrder = async (req, res) => {
       });
     }
 
-    // Validate discount
     const discount = Number(discount_amount);
 
     if (
@@ -286,7 +272,7 @@ exports.createOrder = async (req, res) => {
       });
     }
 
-    // Validate payments
+    // Validate payment attempts
     if (!Array.isArray(payments) || payments.length > 10) {
       return res.status(400).json({
         success: false,
@@ -326,7 +312,7 @@ exports.createOrder = async (req, res) => {
          AND status = 'active'
        ORDER BY id ASC
        LIMIT 1`,
-      [userId],
+      [userId]
     );
 
     if (memberships.length === 0) {
@@ -337,7 +323,6 @@ exports.createOrder = async (req, res) => {
     }
 
     const membership = memberships[0];
-
     const allowedRoles = ["owner", "admin", "manager", "cashier"];
 
     if (!allowedRoles.includes(membership.role)) {
@@ -347,7 +332,6 @@ exports.createOrder = async (req, res) => {
       });
     }
 
-    // Restrict branch-assigned users
     if (
       membership.branch_id !== null &&
       Number(membership.branch_id) !== branchId
@@ -358,7 +342,6 @@ exports.createOrder = async (req, res) => {
       });
     }
 
-    // Verify active branch
     const [branches] = await db.execute(
       `SELECT id
        FROM branches
@@ -366,7 +349,7 @@ exports.createOrder = async (req, res) => {
          AND restaurant_id = ?
          AND is_active = 1
        LIMIT 1`,
-      [branchId, membership.restaurant_id],
+      [branchId, membership.restaurant_id]
     );
 
     if (branches.length === 0) {
@@ -404,7 +387,7 @@ exports.createOrder = async (req, res) => {
          AND mi.is_available = 1
          AND COALESCE(bmi.is_available, 1) = 1
          AND (mi.category_id IS NULL OR mc.is_active = 1)`,
-      [branchId, membership.restaurant_id, ...menuItemIds],
+      [branchId, membership.restaurant_id, ...menuItemIds]
     );
 
     if (menuItems.length !== menuItemIds.length) {
@@ -414,7 +397,9 @@ exports.createOrder = async (req, res) => {
       });
     }
 
-    const menuMap = new Map(menuItems.map((item) => [String(item.id), item]));
+    const menuMap = new Map(
+      menuItems.map((item) => [String(item.id), item])
+    );
 
     // --------------------------------------
     // 4. CALCULATE BILL AMOUNTS
@@ -447,7 +432,7 @@ exports.createOrder = async (req, res) => {
 
     const subtotalPaise = calculatedItems.reduce(
       (sum, item) => sum + item.basePaise,
-      0,
+      0
     );
 
     const discountPaise = toPaise(discount);
@@ -470,7 +455,9 @@ exports.createOrder = async (req, res) => {
             ? 0
             : Math.min(
                 remainingDiscount,
-                Math.round((discountPaise * item.basePaise) / subtotalPaise),
+                Math.round(
+                  (discountPaise * item.basePaise) / subtotalPaise
+                )
               );
 
       item.discountPaise = allocatedDiscount;
@@ -479,33 +466,43 @@ exports.createOrder = async (req, res) => {
       item.taxablePaise = item.basePaise - allocatedDiscount;
 
       // GST is calculated after discount
-      item.taxPaise = Math.round((item.taxablePaise * item.gstRate) / 100);
+      item.taxPaise = Math.round(
+        (item.taxablePaise * item.gstRate) / 100
+      );
 
       item.lineTotalPaise = item.taxablePaise + item.taxPaise;
     });
 
     const taxPaise = calculatedItems.reduce(
       (sum, item) => sum + item.taxPaise,
-      0,
+      0
     );
 
     const grandTotalPaise = calculatedItems.reduce(
       (sum, item) => sum + item.lineTotalPaise,
-      0,
+      0
     );
 
-    // Calculate payments
-    const totalPaymentPaise = payments.reduce(
+    // Combined payment attempts cannot exceed bill total.
+    const totalAttemptedPaymentPaise = payments.reduce(
       (sum, payment) => sum + toPaise(payment.amount),
-      0,
+      0
     );
 
-    if (totalPaymentPaise > grandTotalPaise) {
+    if (totalAttemptedPaymentPaise > grandTotalPaise) {
       return res.status(400).json({
         success: false,
-        message: "Payment cannot exceed the bill total.",
+        message: "Combined payments cannot exceed the bill total.",
       });
     }
+
+    // Only CASH is treated as received during order creation.
+    // UPI, bank transfer and other methods remain pending.
+    const totalPaymentPaise = payments.reduce((sum, payment) => {
+      return payment.payment_method === "CASH"
+        ? sum + toPaise(payment.amount)
+        : sum;
+    }, 0);
 
     const paymentStatus =
       totalPaymentPaise === 0
@@ -535,11 +532,13 @@ exports.createOrder = async (req, res) => {
            AND branch_id = ?
            AND is_active = 1
          FOR UPDATE`,
-        [tableId, membership.restaurant_id, branchId],
+        [tableId, membership.restaurant_id, branchId]
       );
 
       if (tables.length === 0) {
-        const tableError = new Error("Selected dining table was not found.");
+        const tableError = new Error(
+          "Selected dining table was not found."
+        );
         tableError.statusCode = 404;
         throw tableError;
       }
@@ -599,7 +598,7 @@ exports.createOrder = async (req, res) => {
         fromPaise(totalPaymentPaise),
         fromPaise(balanceDuePaise),
         notes || null,
-      ],
+      ]
     );
 
     const orderId = orderResult.insertId;
@@ -614,11 +613,13 @@ exports.createOrder = async (req, res) => {
            AND branch_id = ?
            AND status = 'AVAILABLE'
            AND is_active = 1`,
-        [tableId, membership.restaurant_id, branchId],
+        [tableId, membership.restaurant_id, branchId]
       );
 
       if (tableUpdate.affectedRows !== 1) {
-        const tableError = new Error("Unable to reserve the selected table.");
+        const tableError = new Error(
+          "Unable to reserve the selected table."
+        );
         tableError.statusCode = 409;
         throw tableError;
       }
@@ -661,7 +662,7 @@ exports.createOrder = async (req, res) => {
           fromPaise(item.taxPaise),
           fromPaise(item.lineTotalPaise),
           item.itemNotes,
-        ],
+        ]
       );
     }
 
@@ -669,8 +670,24 @@ exports.createOrder = async (req, res) => {
     // 7. SAVE PAYMENT RECORDS
     // --------------------------------------
 
+    const createdPayments = [];
+
     for (const payment of payments) {
-      await connection.execute(
+      const method = payment.payment_method;
+
+      // Cash is received at the counter.
+      // Other payment methods remain pending until confirmed.
+      const paymentStatus =
+        method === "CASH" ? "SUCCESS" : "PENDING";
+
+      const paymentProvider =
+        method === "UPI"
+          ? "MANUAL_UPI"
+          : method === "CASH"
+            ? "CASH_COUNTER"
+            : "MANUAL";
+
+      const [paymentResult] = await connection.execute(
         `INSERT INTO order_payments (
             restaurant_id,
             branch_id,
@@ -681,19 +698,34 @@ exports.createOrder = async (req, res) => {
             transaction_reference,
             payment_notes,
             received_by_user_id,
-            paid_at
-         ) VALUES (?, ?, ?, ?, 'SUCCESS', ?, ?, ?, ?, NOW())`,
+            paid_at,
+            payment_provider
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
+                   CASE WHEN ? = 'SUCCESS' THEN NOW() ELSE NULL END,
+                   ?)`,
         [
           membership.restaurant_id,
           branchId,
           orderId,
-          payment.payment_method,
+          method,
+          paymentStatus,
           Number(payment.amount).toFixed(2),
-          payment.transaction_reference || null,
+          paymentStatus === "SUCCESS"
+            ? payment.transaction_reference || null
+            : null,
           payment.payment_notes || null,
           userId,
-        ],
+          paymentStatus,
+          paymentProvider,
+        ]
       );
+
+      createdPayments.push({
+        id: paymentResult.insertId,
+        payment_method: method,
+        payment_status: paymentStatus,
+        amount: Number(payment.amount).toFixed(2),
+      });
     }
 
     // All database operations succeeded
@@ -721,10 +753,10 @@ exports.createOrder = async (req, res) => {
         grand_total: fromPaise(grandTotalPaise),
         amount_paid: fromPaise(totalPaymentPaise),
         balance_due: fromPaise(balanceDuePaise),
+        payments: createdPayments,
       },
     });
   } catch (error) {
-    // Roll back incomplete order transactions
     if (connection && transactionStarted) {
       try {
         await connection.rollback();
@@ -764,7 +796,6 @@ exports.getOrderInvoice = async (req, res) => {
       });
     }
 
-    // Verify active restaurant membership
     const [memberships] = await db.execute(
       `SELECT restaurant_id, branch_id, role
        FROM restaurant_memberships
@@ -772,7 +803,7 @@ exports.getOrderInvoice = async (req, res) => {
          AND status = 'active'
        ORDER BY id ASC
        LIMIT 1`,
-      [userId],
+      [userId]
     );
 
     if (memberships.length === 0) {
@@ -783,7 +814,6 @@ exports.getOrderInvoice = async (req, res) => {
     }
 
     const membership = memberships[0];
-
     const allowedRoles = ["owner", "admin", "manager", "cashier"];
 
     if (!allowedRoles.includes(membership.role)) {
@@ -793,7 +823,7 @@ exports.getOrderInvoice = async (req, res) => {
       });
     }
 
-    // Load the original order and restaurant/branch details
+    // Load the original order and restaurant/branch details.
     let orderQuery = `
       SELECT
         o.*,
@@ -851,7 +881,6 @@ exports.getOrderInvoice = async (req, res) => {
 
     const orderParams = [orderId, membership.restaurant_id];
 
-    // Branch-assigned users can only view their own branch
     if (membership.branch_id !== null) {
       orderQuery += " AND o.branch_id = ?";
       orderParams.push(membership.branch_id);
@@ -870,7 +899,7 @@ exports.getOrderInvoice = async (req, res) => {
 
     const order = orders[0];
 
-    // Load saved order items
+    // Load saved order items.
     const [items] = await db.execute(
       `SELECT
          id,
@@ -889,10 +918,11 @@ exports.getOrderInvoice = async (req, res) => {
          AND restaurant_id = ?
          AND branch_id = ?
        ORDER BY id ASC`,
-      [orderId, membership.restaurant_id, order.branch_id],
+      [orderId, membership.restaurant_id, order.branch_id]
     );
 
-    // Load saved payment records
+    // Load saved payment records.
+    // Do not expose provider_signature in invoice responses.
     const [payments] = await db.execute(
       `SELECT
          id,
@@ -901,13 +931,16 @@ exports.getOrderInvoice = async (req, res) => {
          amount,
          transaction_reference,
          payment_notes,
-         paid_at
+         paid_at,
+         payment_provider,
+         provider_order_id,
+         provider_payment_id
        FROM order_payments
        WHERE order_id = ?
          AND restaurant_id = ?
          AND branch_id = ?
        ORDER BY id ASC`,
-      [orderId, membership.restaurant_id, order.branch_id],
+      [orderId, membership.restaurant_id, order.branch_id]
     );
 
     return res.status(200).json({
@@ -915,8 +948,6 @@ exports.getOrderInvoice = async (req, res) => {
       invoice: {
         ...order,
 
-        // Existing orders may have a NULL invoice_number.
-        // Use the existing order number as the display reference.
         display_number: order.invoice_number || order.order_number,
 
         items,

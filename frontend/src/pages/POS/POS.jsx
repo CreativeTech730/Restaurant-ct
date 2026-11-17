@@ -68,6 +68,7 @@ function POS() {
   const [cardProcessing, setCardProcessing] = useState(false);
   const [cardResult, setCardResult] = useState(null);
 
+
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -185,8 +186,10 @@ function POS() {
     });
   }, [menuItems, search, activeCategory, foodFilter]);
 
+  const paymentPending = Boolean(pendingCardOrder);
+
   const addToCart = (item) => {
-    if (pendingCardOrder) return;
+    if (paymentPending) return;
 
     setCart((currentCart) => {
       const existing = currentCart.find(
@@ -218,7 +221,7 @@ function POS() {
   };
 
   const updateQuantity = (itemId, change) => {
-    if (pendingCardOrder) return;
+    if (paymentPending) return;
 
     setCart((currentCart) =>
       currentCart
@@ -235,7 +238,7 @@ function POS() {
   };
 
   const removeFromCart = (itemId) => {
-    if (pendingCardOrder) return;
+    if (paymentPending) return;
 
     setCart((currentCart) =>
       currentCart.filter((item) => item.menu_item_id !== itemId),
@@ -313,12 +316,12 @@ function POS() {
       : "";
 
   const changePaymentMethod = (method) => {
-    if (pendingCardOrder) return;
+    if (paymentPending) return;
     setPaymentMethod(method);
   };
 
   const changeOrderType = (type) => {
-    if (pendingCardOrder) return;
+    if (paymentPending) return;
     setOrderType(type);
     setSelectedTableId("");
     setError("");
@@ -333,7 +336,7 @@ function POS() {
   );
 
   const clearCart = () => {
-    if (pendingCardOrder) return;
+    if (paymentPending) return;
     setCart([]);
     setDiscount("0");
     setPaymentAmount("");
@@ -394,8 +397,8 @@ function POS() {
       }
     }
 
-    if (pendingCardOrder) {
-      setError("Complete or retry the pending card payment first.");
+    if (paymentPending) {
+      setError("Complete the pending payment before creating another order.");
       return;
     }
 
@@ -641,7 +644,7 @@ function POS() {
                 id="pos-branch"
                 value={branchId}
                 onChange={(event) => setBranchId(event.target.value)}
-                disabled={Boolean(pendingCardOrder)}
+                disabled={paymentPending}
               >
                 {branches.map((item) => (
                   <option key={item.id} value={item.id}>
@@ -862,7 +865,7 @@ function POS() {
               <button
                 className="pos-clear-button"
                 onClick={clearCart}
-                disabled={Boolean(pendingCardOrder)}
+                disabled={paymentPending}
               >
                 Clear
               </button>
@@ -1031,7 +1034,7 @@ function POS() {
               <button
                 className={paymentMethod === "CASH" ? "active" : ""}
                 onClick={() => changePaymentMethod("CASH")}
-                disabled={Boolean(pendingCardOrder)}
+                disabled={paymentPending}
               >
                 <Banknote size={18} />
                 Cash
@@ -1040,7 +1043,7 @@ function POS() {
               <button
                 className={paymentMethod === "UPI" ? "active" : ""}
                 onClick={() => changePaymentMethod("UPI")}
-                disabled={Boolean(pendingCardOrder)}
+                disabled={paymentPending}
               >
                 <Smartphone size={18} />
                 UPI
@@ -1049,7 +1052,7 @@ function POS() {
               <button
                 className={paymentMethod === "CARD" ? "active" : ""}
                 onClick={() => changePaymentMethod("CARD")}
-                disabled={Boolean(pendingCardOrder)}
+                disabled={paymentPending}
               >
                 <CreditCard size={18} />
                 Card
@@ -1092,8 +1095,7 @@ function POS() {
 
                     <div className="pos-upi-instruction">
                       <CheckCircle2 size={16} />
-                      Verify the payment in your UPI app before placing the
-                      order.
+                      Scan the QR and complete the payment using your UPI app.
                     </div>
                   </>
                 ) : (
@@ -1125,17 +1127,18 @@ function POS() {
               placeholder={grandTotal.toFixed(2)}
               value={paymentAmount}
               onChange={(event) => setPaymentAmount(event.target.value)}
-              disabled={Boolean(pendingCardOrder)}
+              disabled={paymentPending}
             />
 
             <p className="pos-payment-hint">
               {paymentMethod === "UPI"
-                ? "Make sure the payment is received before placing the order."
+                ? "Check that the customer has completed the UPI payment before placing the order."
                 : paymentMethod === "CARD"
                   ? "A development-only card simulation will appear after the order is created."
                   : "Amount to be collected from the customer."}
             </p>
           </div>
+
 
           {pendingCardOrder && (
             <div className="pos-card-simulator">
@@ -1193,7 +1196,7 @@ function POS() {
             disabled={
               submitting ||
               loading ||
-              Boolean(pendingCardOrder) ||
+              paymentPending ||
               cart.length === 0 ||
               (orderType === "DINE_IN" && (!selectedTableId || tablesLoading))
             }
@@ -1230,7 +1233,7 @@ function POS() {
             </div>
 
             <h2>Order created!</h2>
-            <p>Your order and payment details have been saved successfully.</p>
+            <p>Your order and recorded payment details have been saved.</p>
 
             {invoiceLoading && (
               <p className="pos-invoice-status">Loading invoice details...</p>
