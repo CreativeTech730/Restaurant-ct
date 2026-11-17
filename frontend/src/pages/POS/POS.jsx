@@ -63,6 +63,10 @@ function POS() {
   const [discount, setDiscount] = useState("0");
   const [paymentMethod, setPaymentMethod] = useState("CASH");
   const [paymentAmount, setPaymentAmount] = useState("");
+  // Development-only card payment simulator state
+  const [pendingCardOrder, setPendingCardOrder] = useState(null);
+  const [cardProcessing, setCardProcessing] = useState(false);
+  const [cardResult, setCardResult] = useState(null);
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -182,6 +186,8 @@ function POS() {
   }, [menuItems, search, activeCategory, foodFilter]);
 
   const addToCart = (item) => {
+    if (pendingCardOrder) return;
+
     setCart((currentCart) => {
       const existing = currentCart.find(
         (cartItem) => cartItem.menu_item_id === item.id,
@@ -212,6 +218,8 @@ function POS() {
   };
 
   const updateQuantity = (itemId, change) => {
+    if (pendingCardOrder) return;
+
     setCart((currentCart) =>
       currentCart
         .map((item) =>
@@ -227,6 +235,8 @@ function POS() {
   };
 
   const removeFromCart = (itemId) => {
+    if (pendingCardOrder) return;
+
     setCart((currentCart) =>
       currentCart.filter((item) => item.menu_item_id !== itemId),
     );
@@ -303,10 +313,12 @@ function POS() {
       : "";
 
   const changePaymentMethod = (method) => {
+    if (pendingCardOrder) return;
     setPaymentMethod(method);
   };
 
   const changeOrderType = (type) => {
+    if (pendingCardOrder) return;
     setOrderType(type);
     setSelectedTableId("");
     setError("");
@@ -321,6 +333,7 @@ function POS() {
   );
 
   const clearCart = () => {
+    if (pendingCardOrder) return;
     setCart([]);
     setDiscount("0");
     setPaymentAmount("");
@@ -367,6 +380,25 @@ function POS() {
       return;
     }
 
+    if (paymentMethod === "CARD") {
+      if (amountToPay <= 0) {
+        setError("Enter a valid card payment amount.");
+        return;
+      }
+
+      if (Math.round(amountToPay * 100) !== Math.round(grandTotal * 100)) {
+        setError(
+          `Card payment must match the full bill amount of ${formatCurrency(grandTotal)}.`,
+        );
+        return;
+      }
+    }
+
+    if (pendingCardOrder) {
+      setError("Complete or retry the pending card payment first.");
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -383,15 +415,19 @@ function POS() {
           menu_item_id: item.menu_item_id,
           quantity: item.quantity,
         })),
+        // Card orders are created unpaid. The simulator records the
+        // card payment only after the user chooses an outcome below.
         payments:
-          amountToPay > 0
-            ? [
-                {
-                  payment_method: paymentMethod,
-                  amount: amountToPay,
-                },
-              ]
-            : [],
+          paymentMethod === "CARD"
+            ? []
+            : amountToPay > 0
+              ? [
+                  {
+                    payment_method: paymentMethod,
+                    amount: amountToPay,
+                  },
+                ]
+              : [],
       };
 
       const response = await api.post("/pos/orders", orderBody);
@@ -403,6 +439,25 @@ function POS() {
       }
 
       const createdOrder = response.data.order || response.data;
+      const createdOrderId = createdOrder.id || createdOrder.order?.id;
+
+      if (paymentMethod === "CARD") {
+        if (!createdOrderId) {
+          throw new Error("Order ID was not returned by the server.");
+        }
+
+        setPendingCardOrder({
+          id: createdOrderId,
+          amount: amountToPay,
+          order: createdOrder,
+          table_number: selectedTable?.table_number || null,
+        });
+        setCardResult(null);
+        setSuccess(
+          "Order created as unpaid. Complete the card simulation below.",
+        );
+        return;
+      }
 
       setCompletedOrder({
         ...createdOrder,
@@ -465,6 +520,84 @@ function POS() {
     }
   };
 
+  const handleSimulateCardPayment = async (outcome) => {
+    if (!pendingCardOrder || cardProcessing) return;
+
+    setCardProcessing(true);
+    setError("");
+    setSuccess("");
+    setCardResult(null);
+
+    try {
+      const response = await api.post("/pos/payments/simulator/card", {
+        order_id: pendingCardOrder.id,
+        amount: pendingCardOrder.amount,
+        outcome,
+      });
+
+      if (!response.data?.success) {
+        throw new Error(response.data?.message || "Card simulation failed.");
+      }
+
+      setCardResult(response.data);
+
+      if (outcome === "DECLINED") {
+        setError(response.data.message || "The simulated card was declined.");
+        return;
+      }
+
+      setSuccess(response.data.message || "Simulated card payment approved.");
+      setInvoiceLoading(true);
+      setInvoiceError("");
+      setInvoiceData(null);
+
+      try {
+        const invoiceResponse = await api.get(
+          `/pos/orders/${pendingCardOrder.id}/invoice`,
+        );
+
+        if (invoiceResponse.data?.success && invoiceResponse.data?.invoice) {
+          setInvoiceData(invoiceResponse.data.invoice);
+        } else {
+          setInvoiceError(
+            "Payment was recorded, but invoice details could not be loaded.",
+          );
+        }
+      } catch (invoiceErr) {
+        console.error("Invoice loading error:", invoiceErr);
+        setInvoiceError(
+          invoiceErr.response?.data?.message ||
+            "Payment was recorded, but invoice details could not be loaded.",
+        );
+      } finally {
+        setInvoiceLoading(false);
+      }
+
+      setCompletedOrder({
+        ...pendingCardOrder.order,
+        table_number: pendingCardOrder.table_number,
+      });
+      setPendingCardOrder(null);
+      setCart([]);
+      setSelectedTableId("");
+      setDiscount("0");
+      setPaymentAmount("");
+      setCustomerName("");
+      setCustomerPhone("");
+      setDeliveryAddress("");
+      loadTables(branchId);
+    } catch (err) {
+      console.error("Card simulation error:", err);
+      setError(
+        err.response?.data?.message ||
+          err.message ||
+          "Unable to simulate card payment.",
+      );
+    } finally {
+      setCardProcessing(false);
+    }
+  };
+
   const orderNumber =
     completedOrder?.order?.order_number ||
     completedOrder?.order_number ||
@@ -508,6 +641,7 @@ function POS() {
                 id="pos-branch"
                 value={branchId}
                 onChange={(event) => setBranchId(event.target.value)}
+                disabled={Boolean(pendingCardOrder)}
               >
                 {branches.map((item) => (
                   <option key={item.id} value={item.id}>
@@ -725,7 +859,11 @@ function POS() {
             </div>
 
             {cart.length > 0 && (
-              <button className="pos-clear-button" onClick={clearCart}>
+              <button
+                className="pos-clear-button"
+                onClick={clearCart}
+                disabled={Boolean(pendingCardOrder)}
+              >
                 Clear
               </button>
             )}
@@ -893,6 +1031,7 @@ function POS() {
               <button
                 className={paymentMethod === "CASH" ? "active" : ""}
                 onClick={() => changePaymentMethod("CASH")}
+                disabled={Boolean(pendingCardOrder)}
               >
                 <Banknote size={18} />
                 Cash
@@ -901,6 +1040,7 @@ function POS() {
               <button
                 className={paymentMethod === "UPI" ? "active" : ""}
                 onClick={() => changePaymentMethod("UPI")}
+                disabled={Boolean(pendingCardOrder)}
               >
                 <Smartphone size={18} />
                 UPI
@@ -909,6 +1049,7 @@ function POS() {
               <button
                 className={paymentMethod === "CARD" ? "active" : ""}
                 onClick={() => changePaymentMethod("CARD")}
+                disabled={Boolean(pendingCardOrder)}
               >
                 <CreditCard size={18} />
                 Card
@@ -984,14 +1125,67 @@ function POS() {
               placeholder={grandTotal.toFixed(2)}
               value={paymentAmount}
               onChange={(event) => setPaymentAmount(event.target.value)}
+              disabled={Boolean(pendingCardOrder)}
             />
 
             <p className="pos-payment-hint">
               {paymentMethod === "UPI"
                 ? "Make sure the payment is received before placing the order."
-                : "Amount to be collected from the customer."}
+                : paymentMethod === "CARD"
+                  ? "A development-only card simulation will appear after the order is created."
+                  : "Amount to be collected from the customer."}
             </p>
           </div>
+
+          {pendingCardOrder && (
+            <div className="pos-card-simulator">
+              <div className="pos-card-simulator-heading">
+                <CreditCard size={20} />
+                <div>
+                  <h3>Development Card Simulator</h3>
+                  <p>Test only — no real card or money is processed.</p>
+                </div>
+              </div>
+
+              <div className="pos-card-simulator-summary">
+                <span>Order #{pendingCardOrder.id}</span>
+                <strong>{formatCurrency(pendingCardOrder.amount)}</strong>
+              </div>
+
+              <button
+                type="button"
+                className="pos-place-order"
+                onClick={() => handleSimulateCardPayment("APPROVED")}
+                disabled={cardProcessing}
+              >
+                {cardProcessing
+                  ? "Processing..."
+                  : "Simulate Successful Payment"}
+              </button>
+
+              <button
+                type="button"
+                className="pos-card-decline-button"
+                onClick={() => handleSimulateCardPayment("DECLINED")}
+                disabled={cardProcessing}
+              >
+                Simulate Declined Payment
+              </button>
+
+              {cardResult && (
+                <p className="pos-card-simulator-result">
+                  {cardResult.message}
+                  {cardResult.balance_due !== undefined && (
+                    <>
+                      <br />
+                      Remaining balance:{" "}
+                      {formatCurrency(cardResult.balance_due)}
+                    </>
+                  )}
+                </p>
+              )}
+            </div>
+          )}
 
           <button
             className="pos-place-order"
@@ -999,6 +1193,7 @@ function POS() {
             disabled={
               submitting ||
               loading ||
+              Boolean(pendingCardOrder) ||
               cart.length === 0 ||
               (orderType === "DINE_IN" && (!selectedTableId || tablesLoading))
             }
@@ -1035,7 +1230,7 @@ function POS() {
             </div>
 
             <h2>Order created!</h2>
-            <p>Your order has been saved successfully.</p>
+            <p>Your order and payment details have been saved successfully.</p>
 
             {invoiceLoading && (
               <p className="pos-invoice-status">Loading invoice details...</p>

@@ -1090,3 +1090,53 @@
   font-size: 11px;
   line-height: 1.5;
 }
+
+.pos-card-simulator {
+  margin-top: 16px;
+  padding: 18px;
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  background: #f8fafc;
+}
+
+.pos-card-simulator-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.pos-card-simulator-heading h3 {
+  margin: 0 0 4px;
+}
+
+.pos-card-simulator-heading p {
+  margin: 0;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.pos-card-simulator-summary {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.pos-card-simulator button {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.pos-card-decline-button {
+  padding: 12px;
+  border: 1px solid #dc2626;
+  border-radius: 9px;
+  background: white;
+  color: #dc2626;
+  cursor: pointer;
+}
+
+.pos-card-simulator-result {
+  margin-top: 12px;
+  font-size: 13px;
+}
