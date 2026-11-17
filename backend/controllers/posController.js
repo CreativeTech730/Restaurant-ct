@@ -297,7 +297,6 @@ exports.createOrder = async (req, res) => {
     const validPaymentMethods = [
       "CASH",
       "UPI",
-      "CARD",
       "BANK_TRANSFER",
       "OTHER",
     ];
