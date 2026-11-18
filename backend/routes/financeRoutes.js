@@ -12,28 +12,67 @@ const {
     addExpense,
     addFunds,
     transferFunds,
-    getTransactions
+    getTransactions,
+    getInvoiceTransactions
 } = require("../controllers/financeController");
 
+// All Finance routes require authentication.
 router.use(authenticate);
+
+// Only users with Finance access can continue.
 router.use(financeAccess);
 
-router.get("/branches/:branchId/overview", getOverview);
+// Finance dashboard overview
+router.get(
+    "/branches/:branchId/overview",
+    getOverview
+);
 
-router.get("/branches/:branchId/bank-accounts", getBankAccounts);
+// Bank and cash accounts
+router.get(
+    "/branches/:branchId/bank-accounts",
+    getBankAccounts
+);
 
-router.post("/branches/:branchId/bank-accounts", createBankAccount);
+router.post(
+    "/branches/:branchId/bank-accounts",
+    createBankAccount
+);
 
-router.post("/branches/:branchId/income", addIncome);
+// Income
+router.post(
+    "/branches/:branchId/income",
+    addIncome
+);
 
-router.post("/branches/:branchId/expenses", addExpense);
+// Expenses
+router.post(
+    "/branches/:branchId/expenses",
+    addExpense
+);
 
-// Add money to an existing account
-router.post("/branches/:branchId/funds", addFunds);
+// Add funds to an account
+router.post(
+    "/branches/:branchId/funds",
+    addFunds
+);
 
-// Transfer money between accounts
-router.post("/branches/:branchId/transfers", transferFunds);
+// Transfer between accounts
+router.post(
+    "/branches/:branchId/transfers",
+    transferFunds
+);
 
-router.get("/branches/:branchId/transactions", getTransactions);
+// Journal transactions
+router.get(
+    "/branches/:branchId/transactions",
+    getTransactions
+);
+
+// Sales, purchases, expenses and other income
+router.get(
+    "/branches/:branchId/invoice-transactions",
+    getInvoiceTransactions
+);
 
 module.exports = router;

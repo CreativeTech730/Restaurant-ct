@@ -577,3 +577,153 @@
         font-size: 15px;
     }
 }
+
+
+
+/* Invoices & Transactions filters */
+.invoice-category-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin: 20px 0 8px;
+}
+
+.invoice-filter {
+  border: 1px solid #dce8e1;
+  border-radius: 8px;
+  padding: 9px 15px;
+  background: #f7faf8;
+  color: #53645b;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.invoice-filter:hover,
+.invoice-filter.active {
+  background: #13875c;
+  border-color: #13875c;
+  color: #fff;
+}
+
+.invoice-transactions-table {
+  min-width: 950px;
+}
+
+.invoice-status-unpaid,
+.invoice-status-pending {
+  background: #fff3d8;
+  color: #946200;
+}
+
+.invoice-status-partial {
+  background: #e9efff;
+  color: #3558a8;
+}
+
+.invoice-status-cancelled,
+.invoice-status-failed {
+  background: #fff0f0;
+  color: #c33c3c;
+}
+
+@media (max-width: 600px) {
+  .invoice-category-filters {
+    gap: 7px;
+  }
+
+  .invoice-filter {
+    padding: 8px 11px;
+  }
+}
+
+/* Invoice transaction selection and PDF report controls */
+.invoice-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.invoice-extra-filters {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.invoice-extra-filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.invoice-extra-filters input,
+.invoice-extra-filters select {
+  min-height: 38px;
+  padding: 7px 10px;
+  border: 1px solid #dce5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #17212f;
+}
+
+.invoice-clear-filters,
+.invoice-selection-summary button {
+  border: 0;
+  background: transparent;
+  color: #13875c;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 9px 4px;
+}
+
+.invoice-selection-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 0 12px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.invoice-checkbox-cell {
+  width: 42px;
+  min-width: 42px;
+  text-align: center !important;
+}
+
+.invoice-checkbox-cell input {
+  width: 16px;
+  height: 16px;
+  accent-color: #13875c;
+  cursor: pointer;
+}
+
+.invoice-row-selected {
+  background: #f0faf5;
+}
+
+.invoice-report-actions button:disabled,
+.invoice-selection-summary button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (max-width: 700px) {
+  .invoice-report-actions {
+    width: 100%;
+  }
+
+  .invoice-report-actions button {
+    flex: 1;
+  }
+
+  .invoice-extra-filters label {
+    flex: 1 1 140px;
+  }
+}

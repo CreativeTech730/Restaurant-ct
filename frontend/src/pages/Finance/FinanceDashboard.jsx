@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import api from "../../services/api";
 import "./FinanceDashboard.css";
+import InvoiceTransactions from "./InvoiceTransactions";
 
 const formatMoney = (value) =>
   new Intl.NumberFormat("en-IN", {
@@ -622,6 +623,11 @@ export default function FinanceDashboard() {
               </table>
             </div>
           </div>
+
+          <InvoiceTransactions
+            branchId={selectedBranch}
+            restaurantId={selectedRestaurant}
+          />
         </>
       )}
 

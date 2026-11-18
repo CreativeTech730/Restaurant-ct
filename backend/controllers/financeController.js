@@ -1,4 +1,3 @@
-
 const db = require("../config/db");
 
 const {
@@ -25,10 +24,7 @@ const validDate = (value) => {
 
 // Verify that the branch belongs to the selected restaurant.
 async function verifyBranch(connection, restaurantId, branchId) {
-    if (
-        !Number.isSafeInteger(branchId) ||
-        branchId <= 0
-    ) {
+    if (!Number.isSafeInteger(branchId) || branchId <= 0) {
         throw new Error("Invalid branch selected.");
     }
 
@@ -461,7 +457,6 @@ exports.createBankAccount = async (req, res) => {
     }
 };
 
-
 // POST /api/finance/branches/:branchId/income
 exports.addIncome = async (req, res) => {
     let connection;
@@ -847,6 +842,291 @@ exports.getTransactions = async (req, res) => {
         return res.json({
             success: true,
             data: rows
+        });
+
+    } catch (error) {
+        return sendError(res, error);
+    } finally {
+        if (connection) {
+            connection.release();
+        }
+    }
+};
+
+// GET /api/finance/branches/:branchId/invoice-transactions
+// Read-only combined view of sales, purchases, expenses and other income.
+exports.getInvoiceTransactions = async (req, res) => {
+    let connection;
+
+    try {
+        connection = await db.getConnection();
+
+        const { restaurantId } = req.finance;
+        const branchId = Number(req.params.branchId);
+
+        await verifyBranch(connection, restaurantId, branchId);
+
+        const allowedCategories = [
+            "ALL",
+            "SALES",
+            "PURCHASE",
+            "EXPENSE",
+            "OTHER_INCOME"
+        ];
+
+        const category = String(
+            req.query.category || "ALL"
+        ).toUpperCase();
+
+        if (!allowedCategories.includes(category)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid invoice transaction category."
+            });
+        }
+
+        const requestedLimit = Number(req.query.limit) || 100;
+
+        const limit = Math.min(
+            Math.max(Math.floor(requestedLimit), 1),
+            200
+        );
+
+        const queries = {
+            SALES: `
+                SELECT
+                    'SALES' AS category,
+                    o.id AS record_id,
+                    COALESCE(o.placed_at, o.created_at) AS transaction_date,
+                    COALESCE(
+                        NULLIF(o.invoice_number, ''),
+                        o.order_number
+                    ) AS reference,
+                    COALESCE(
+                        NULLIF(o.customer_name, ''),
+                        'Walk-in Customer'
+                    ) AS party_name,
+                    o.grand_total AS amount,
+                    o.amount_paid AS amount_paid,
+                    o.balance_due AS balance_due,
+                    o.payment_status AS status,
+                    CONCAT('POS order ', o.order_number) AS description
+
+                FROM orders o
+
+                WHERE o.restaurant_id = ?
+                  AND o.branch_id = ?
+                  AND o.order_status <> 'CANCELLED'
+            `,
+
+            PURCHASE: `
+                SELECT
+                    'PURCHASE' AS category,
+                    p.id AS record_id,
+                    p.purchase_date AS transaction_date,
+                    COALESCE(
+                        NULLIF(p.supplier_invoice_number, ''),
+                        p.purchase_number
+                    ) AS reference,
+                    s.supplier_name AS party_name,
+                    p.grand_total AS amount,
+                    p.amount_paid AS amount_paid,
+                    p.balance_due AS balance_due,
+
+                    CASE
+                        WHEN p.status = 'CANCELLED'
+                            THEN 'CANCELLED'
+                        WHEN p.payment_status = 'PAID'
+                            THEN 'PAID'
+                        WHEN p.payment_status = 'PARTIAL'
+                            THEN 'PARTIAL'
+                        ELSE 'UNPAID'
+                    END AS status,
+
+                    CONCAT(
+                        'Purchase ',
+                        p.purchase_number
+                    ) AS description
+
+                FROM purchases p
+
+                INNER JOIN suppliers s
+                    ON s.id = p.supplier_id
+                   AND s.restaurant_id = p.restaurant_id
+
+                WHERE p.restaurant_id = ?
+                  AND p.branch_id = ?
+                  AND p.status <> 'CANCELLED'
+            `,
+
+            EXPENSE: `
+                SELECT
+                    'EXPENSE' AS category,
+                    je.id AS record_id,
+                    je.entry_date AS transaction_date,
+                    je.entry_number AS reference,
+                    je.description AS party_name,
+
+                    COALESCE(
+                        SUM(
+                            CASE
+                                WHEN coa.account_type = 'EXPENSE'
+                                THEN jl.debit_amount - jl.credit_amount
+                                ELSE 0
+                            END
+                        ),
+                        0
+                    ) AS amount,
+
+                    COALESCE(
+                        SUM(
+                            CASE
+                                WHEN coa.account_type = 'EXPENSE'
+                                THEN jl.debit_amount - jl.credit_amount
+                                ELSE 0
+                            END
+                        ),
+                        0
+                    ) AS amount_paid,
+
+                    0.00 AS balance_due,
+                    je.status AS status,
+                    je.description AS description
+
+                FROM journal_entries je
+
+                INNER JOIN journal_entry_lines jl
+                    ON jl.journal_entry_id = je.id
+                   AND jl.restaurant_id = je.restaurant_id
+
+                INNER JOIN chart_of_accounts coa
+                    ON coa.id = jl.account_id
+                   AND coa.restaurant_id = je.restaurant_id
+
+                WHERE je.restaurant_id = ?
+                  AND je.branch_id = ?
+                  AND je.status = 'POSTED'
+                  AND coa.account_type = 'EXPENSE'
+
+                GROUP BY
+                    je.id,
+                    je.entry_date,
+                    je.entry_number,
+                    je.description,
+                    je.status
+            `,
+
+            OTHER_INCOME: `
+                SELECT
+                    'OTHER_INCOME' AS category,
+                    je.id AS record_id,
+                    je.entry_date AS transaction_date,
+                    je.entry_number AS reference,
+                    je.description AS party_name,
+
+                    COALESCE(
+                        SUM(
+                            CASE
+                                WHEN coa.account_code = '4002'
+                                THEN jl.credit_amount - jl.debit_amount
+                                ELSE 0
+                            END
+                        ),
+                        0
+                    ) AS amount,
+
+                    COALESCE(
+                        SUM(
+                            CASE
+                                WHEN coa.account_code = '4002'
+                                THEN jl.credit_amount - jl.debit_amount
+                                ELSE 0
+                            END
+                        ),
+                        0
+                    ) AS amount_paid,
+
+                    0.00 AS balance_due,
+                    je.status AS status,
+                    je.description AS description
+
+                FROM journal_entries je
+
+                INNER JOIN journal_entry_lines jl
+                    ON jl.journal_entry_id = je.id
+                   AND jl.restaurant_id = je.restaurant_id
+
+                INNER JOIN chart_of_accounts coa
+                    ON coa.id = jl.account_id
+                   AND coa.restaurant_id = je.restaurant_id
+
+                WHERE je.restaurant_id = ?
+                  AND je.branch_id = ?
+                  AND je.status = 'POSTED'
+                  AND coa.account_code = '4002'
+
+                GROUP BY
+                    je.id,
+                    je.entry_date,
+                    je.entry_number,
+                    je.description,
+                    je.status
+            `
+        };
+
+        const selected = category === "ALL"
+            ? [
+                "SALES",
+                "PURCHASE",
+                "EXPENSE",
+                "OTHER_INCOME"
+            ]
+            : [category];
+
+        // Execute each category query independently.
+        // This avoids SQL UNION ALL compatibility issues.
+        const rows = [];
+
+        for (const key of selected) {
+            try {
+                const [categoryRows] = await connection.execute(
+                    queries[key],
+                    [restaurantId, branchId]
+                );
+
+                rows.push(...categoryRows);
+
+            } catch (queryError) {
+                console.error(
+                    `Finance ${key} query failed:`,
+                    queryError
+                );
+
+                throw queryError;
+            }
+        }
+
+        // Sort all categories together by date, newest first.
+        rows.sort((a, b) => {
+            const dateA =
+                new Date(a.transaction_date).getTime() || 0;
+
+            const dateB =
+                new Date(b.transaction_date).getTime() || 0;
+
+            if (dateA !== dateB) {
+                return dateB - dateA;
+            }
+
+            return Number(b.record_id) - Number(a.record_id);
+        });
+
+        // Apply the requested limit after combining all categories.
+        const limitedRows = rows.slice(0, limit);
+
+        return res.json({
+            success: true,
+            data: limitedRows
         });
 
     } catch (error) {
