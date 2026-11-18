@@ -19,6 +19,7 @@ import Customers from "../Customers/Customers";
 import Staff from "../Staff/Staff";
 import Reports from "../Reports/Reports";
 import Recipes from "../Recipes/Recipes";
+import FinanceDashboard from "../Finance/FinanceDashboard";
 
 import {
   LayoutDashboard,
@@ -49,6 +50,7 @@ import {
   MoreHorizontal,
   SlidersHorizontal,
   Tags,
+  Wallet,
 } from "lucide-react";
 
 import {
@@ -99,6 +101,8 @@ const navigation = [
     title: "INSIGHTS",
     items: [
       { name: "Reports", icon: BarChart3 },
+      { name: "Finance", icon: Wallet },
+
       { name: "Settings", icon: Settings },
     ],
   },
@@ -124,7 +128,7 @@ const getDateInTimezone = (timezone = "Asia/Kolkata") => {
   }).formatToParts(new Date());
 
   const values = Object.fromEntries(
-    parts.map((part) => [part.type, part.value])
+    parts.map((part) => [part.type, part.value]),
   );
 
   return `${values.year}-${values.month}-${values.day}`;
@@ -201,7 +205,7 @@ function Dashboard() {
 
       setDashboardError(
         error.response?.data?.message ||
-          "Unable to load your restaurant dashboard."
+          "Unable to load your restaurant dashboard.",
       );
     } finally {
       setDashboardLoading(false);
@@ -235,7 +239,7 @@ function Dashboard() {
       console.error("Sales overview loading error:", error);
       setSalesError(
         error.response?.data?.message ||
-          "Unable to load sales data for this period."
+          "Unable to load sales data for this period.",
       );
     } finally {
       setSalesLoading(false);
@@ -254,7 +258,7 @@ function Dashboard() {
 
     const range = getSalesDateRange(
       period,
-      dashboardData?.restaurant?.timezone || "Asia/Kolkata"
+      dashboardData?.restaurant?.timezone || "Asia/Kolkata",
     );
 
     fetchSalesRange(range.from, range.to);
@@ -284,6 +288,10 @@ function Dashboard() {
 
   const restaurantName = restaurant?.name || "My Restaurant";
   const restaurantRole = restaurant?.role || "Owner";
+  const canAccessFinance = ["owner", "admin"].includes(
+    String(restaurantRole).toLowerCase(),
+  );
+
   const timezone = restaurant?.timezone || "Asia/Kolkata";
 
   // Format currency
@@ -337,21 +345,18 @@ function Dashboard() {
   // browser timezone conversion cannot shift the displayed calendar day.
   const salesChartData = dailySales.map((item) => ({
     ...item,
-    day: new Date(`${item.date}T00:00:00.000Z`).toLocaleDateString(
-      "en-IN",
-      {
-        weekday: "short",
-        day: "numeric",
-        month: "short",
-        timeZone: "UTC",
-      }
-    ),
+    day: new Date(`${item.date}T00:00:00.000Z`).toLocaleDateString("en-IN", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      timeZone: "UTC",
+    }),
     totalSales: Number(item.totalSales || 0),
   }));
 
   const selectedSalesTotal = dailySales.reduce(
     (total, item) => total + Number(item.totalSales || 0),
-    0
+    0,
   );
 
   // Prepare order status chart data
@@ -411,7 +416,6 @@ function Dashboard() {
 
   return (
     <div className="app-shell">
-
       {/* Mobile sidebar overlay */}
       {sidebarOpen && (
         <button
@@ -423,7 +427,6 @@ function Dashboard() {
 
       {/* Sidebar */}
       <aside className={`app-sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
-
         <div className="sidebar-brand">
           <div className="brand-symbol">
             <Utensils size={22} />
@@ -459,24 +462,32 @@ function Dashboard() {
 
         {/* Navigation */}
         <nav className="sidebar-navigation">
-          {navigation.map((group) => (
-            <div className="nav-group" key={group.title}>
-              <p className="nav-group-title">{group.title}</p>
+          {navigation.map((group) => {
+            const visibleItems = group.items.filter(
+              (item) => item.name !== "Finance" || canAccessFinance,
+            );
 
-              {group.items.map(({ name, icon: Icon }) => (
-                <button
-                  key={name}
-                  className={`nav-item ${
-                    activePage === name ? "active" : ""
-                  }`}
-                  onClick={() => handleNavigation(name)}
-                >
-                  <Icon size={19} />
-                  <span>{name}</span>
-                </button>
-              ))}
-            </div>
-          ))}
+            if (visibleItems.length === 0) return null;
+
+            return (
+              <div className="nav-group" key={group.title}>
+                <p className="nav-group-title">{group.title}</p>
+
+                {visibleItems.map(({ name, icon: Icon }) => (
+                  <button
+                    key={name}
+                    className={`nav-item ${
+                      activePage === name ? "active" : ""
+                    }`}
+                    onClick={() => handleNavigation(name)}
+                  >
+                    <Icon size={19} />
+                    <span>{name}</span>
+                  </button>
+                ))}
+              </div>
+            );
+          })}
         </nav>
 
         {/* Sidebar bottom */}
@@ -488,9 +499,7 @@ function Dashboard() {
 
             <strong>Grow your business</strong>
 
-            <p>
-              Explore tools to manage your restaurant better.
-            </p>
+            <p>Explore tools to manage your restaurant better.</p>
 
             <button onClick={() => handleNavigation("Settings")}>
               Explore features
@@ -507,7 +516,6 @@ function Dashboard() {
 
       {/* Main application */}
       <main className="app-main">
-
         {/* Header */}
         <header className="topbar">
           <div className="topbar-left">
@@ -527,17 +535,13 @@ function Dashboard() {
           </div>
 
           <div className="topbar-right">
-
             <div className="header-search">
               <Search size={17} />
               <input placeholder="Search anything..." />
               <kbd>⌘ K</kbd>
             </div>
 
-            <button
-              className="notification-button"
-              aria-label="Notifications"
-            >
+            <button className="notification-button" aria-label="Notifications">
               <Bell size={19} />
               <span />
             </button>
@@ -576,7 +580,6 @@ function Dashboard() {
 
         {/* Dashboard content */}
         <div className="dashboard-content">
-
           {/* Loading state */}
           {dashboardLoading && (
             <section className="module-placeholder">
@@ -599,10 +602,7 @@ function Dashboard() {
               <h2>Dashboard could not load</h2>
               <p>{dashboardError}</p>
 
-              <button
-                className="primary-action"
-                onClick={fetchDashboard}
-              >
+              <button className="primary-action" onClick={fetchDashboard}>
                 Retry
               </button>
             </section>
@@ -613,17 +613,13 @@ function Dashboard() {
             !dashboardError &&
             activePage === "Dashboard" && (
               <>
-
                 {/* Page heading */}
                 <div className="page-heading">
                   <div>
-                    <p className="page-eyebrow">
-                      RESTAURANT OVERVIEW
-                    </p>
+                    <p className="page-eyebrow">RESTAURANT OVERVIEW</p>
 
                     <h1>
-                      Good day,{" "}
-                      {user?.name?.split(" ")[0] || "there"}! 👋
+                      Good day, {user?.name?.split(" ")[0] || "there"}! 👋
                     </h1>
 
                     <p className="page-subtitle">
@@ -673,9 +669,7 @@ function Dashboard() {
                         <h2>{stat.value}</h2>
 
                         <div className="stat-bottom">
-                          <span className="neutral-change">
-                            Live data
-                          </span>
+                          <span className="neutral-change">Live data</span>
 
                           <span>{stat.description}</span>
                         </div>
@@ -686,7 +680,6 @@ function Dashboard() {
 
                 {/* Sales and order summary */}
                 <section className="dashboard-middle">
-
                   {/* Sales overview */}
                   <article className="panel sales-panel">
                     <div className="panel-heading">
@@ -796,9 +789,7 @@ function Dashboard() {
                           Loading sales data...
                         </div>
                       ) : salesError ? (
-                        <div className="sales-chart-message">
-                          {salesError}
-                        </div>
+                        <div className="sales-chart-message">{salesError}</div>
                       ) : salesChartData.length > 0 ? (
                         <ResponsiveContainer width="100%" height={280}>
                           {chartType === "bar" ? (
@@ -974,18 +965,13 @@ function Dashboard() {
                         <p>Today's order status</p>
                       </div>
 
-                      <button
-                        className="more-button"
-                        aria-label="More options"
-                      >
+                      <button className="more-button" aria-label="More options">
                         <MoreHorizontal size={20} />
                       </button>
                     </div>
 
                     <div className="order-summary-number">
-                      <strong>
-                        {statsData?.totalOrders ?? 0}
-                      </strong>
+                      <strong>{statsData?.totalOrders ?? 0}</strong>
 
                       <span>Total orders today</span>
                     </div>
@@ -1079,15 +1065,12 @@ function Dashboard() {
 
                 {/* Recent orders and popular items */}
                 <section className="dashboard-bottom">
-
                   {/* Recent orders */}
                   <article className="panel recent-orders-panel">
                     <div className="panel-heading">
                       <div>
                         <h3>Recent Orders</h3>
-                        <p>
-                          Latest transactions from your restaurant
-                        </p>
+                        <p>Latest transactions from your restaurant</p>
                       </div>
 
                       <button
@@ -1117,9 +1100,7 @@ function Dashboard() {
                             recentOrders.map((order) => (
                               <tr key={order.id}>
                                 <td>
-                                  <strong>
-                                    {order.order_number}
-                                  </strong>
+                                  <strong>{order.order_number}</strong>
                                 </td>
 
                                 <td>
@@ -1158,9 +1139,7 @@ function Dashboard() {
                                   </span>
                                 </td>
 
-                                <td>
-                                  {formatDashboardTime(order.created_at)}
-                                </td>
+                                <td>{formatDashboardTime(order.created_at)}</td>
                               </tr>
                             ))
                           ) : (
@@ -1189,10 +1168,7 @@ function Dashboard() {
                         <p>Best sellers this week</p>
                       </div>
 
-                      <button
-                        className="more-button"
-                        aria-label="More options"
-                      >
+                      <button className="more-button" aria-label="More options">
                         <MoreHorizontal size={20} />
                       </button>
                     </div>
@@ -1289,21 +1265,30 @@ function Dashboard() {
               <RestaurantProfile />
             ) : activePage === "Reports" ? (
               <Reports />
+            ) : activePage === "Finance" ? (
+              canAccessFinance ? (
+                <FinanceDashboard />
+              ) : (
+                <section className="module-placeholder">
+                  <div className="placeholder-icon">
+                    <Wallet size={30} />
+                  </div>
+
+                  <h2>Access denied</h2>
+                  <p>You do not have permission to access Finance.</p>
+                </section>
+              )
             ) : (
               <section className="module-placeholder">
                 <div className="placeholder-icon">
                   <Utensils size={30} />
                 </div>
 
-                <p className="page-eyebrow">
-                  RESTAURANT WORKSPACE
-                </p>
+                <p className="page-eyebrow">RESTAURANT WORKSPACE</p>
 
                 <h1>{activePage}</h1>
 
-                <p>
-                  The {activePage} module is not available yet.
-                </p>
+                <p>The {activePage} module is not available yet.</p>
 
                 <button
                   className="primary-action"

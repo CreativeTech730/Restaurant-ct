@@ -1,0 +1,37 @@
+.finance-account-card {
+    position: relative;
+}
+
+.finance-account-card .finance-secondary-button {
+    margin-top: 12px;
+    padding: 9px 14px;
+    border: 0;
+    border-radius: 8px;
+    background: #e8f5ef;
+    color: #07845b;
+    font-weight: 600;
+    cursor: pointer;
+    transition: 0.2s ease;
+}
+
+.finance-account-card .finance-secondary-button:hover {
+    background: #d3eee1;
+}
+
+.finance-modal {
+    max-height: 90vh;
+    overflow-y: auto;
+}
+
+.finance-modal select,
+.finance-modal input {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.finance-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 12px;
+    margin-top: 20px;
+}

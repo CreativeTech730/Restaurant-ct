@@ -1,25 +1,53 @@
 
 const pool = require("../config/db");
 
-// Find the logged-in user's active restaurant membership.
-async function getMembership(userId) {
-  const [rows] = await pool.execute(
-    `SELECT restaurant_id, role
-     FROM restaurant_memberships
-     WHERE user_id = ?
-       AND status = 'active'
-     ORDER BY restaurant_id ASC
-     LIMIT 1`,
-    [userId]
-  );
+// Find the logged-in user's active membership.
+// Respect the selected restaurant when x-restaurant-id is provided.
+async function getMembership(userId, requestedRestaurantId = null) {
+  let query = `
+    SELECT restaurant_id, role
+    FROM restaurant_memberships
+    WHERE user_id = ?
+      AND status = 'active'
+  `;
+
+  const values = [userId];
+
+  if (requestedRestaurantId) {
+    query += ` AND restaurant_id = ?`;
+    values.push(requestedRestaurantId);
+  }
+
+  query += ` ORDER BY restaurant_id ASC LIMIT 1`;
+
+  const [rows] = await pool.execute(query, values);
 
   return rows[0] || null;
 }
 
-// GET: List all branches belonging to the restaurant.
+// Get selected restaurant membership.
+async function getRequestMembership(req) {
+  const rawRestaurantId = req.headers["x-restaurant-id"];
+
+  if (
+    rawRestaurantId !== undefined &&
+    (!/^\d+$/.test(String(rawRestaurantId)) ||
+      !Number.isSafeInteger(Number(rawRestaurantId)) ||
+      Number(rawRestaurantId) <= 0)
+  ) {
+    return null;
+  }
+
+  return getMembership(
+    req.user.userId,
+    rawRestaurantId ? Number(rawRestaurantId) : null
+  );
+}
+
+// GET: List branches.
 exports.getBranches = async (req, res, next) => {
   try {
-    const membership = await getMembership(req.user.userId);
+    const membership = await getRequestMembership(req);
 
     if (!membership) {
       return res.status(404).json({
@@ -45,10 +73,10 @@ exports.getBranches = async (req, res, next) => {
   }
 };
 
-// POST: Create a new branch.
+// POST: Create branch.
 exports.createBranch = async (req, res, next) => {
   try {
-    const membership = await getMembership(req.user.userId);
+    const membership = await getRequestMembership(req);
 
     if (!membership) {
       return res.status(404).json({
@@ -74,10 +102,7 @@ exports.createBranch = async (req, res, next) => {
       phone
     } = req.body;
 
-    if (
-      !branch_code?.trim() ||
-      !branch_name?.trim()
-    ) {
+    if (!branch_code?.trim() || !branch_name?.trim()) {
       return res.status(400).json({
         success: false,
         message: "Branch code and branch name are required."
@@ -124,10 +149,10 @@ exports.createBranch = async (req, res, next) => {
   }
 };
 
-// PUT: Update an existing branch.
+// PUT: Update branch.
 exports.updateBranch = async (req, res, next) => {
   try {
-    const membership = await getMembership(req.user.userId);
+    const membership = await getRequestMembership(req);
 
     if (!membership) {
       return res.status(404).json({
@@ -234,10 +259,10 @@ exports.updateBranch = async (req, res, next) => {
   }
 };
 
-// PATCH: Activate or deactivate a branch.
+// PATCH: Activate or deactivate branch.
 exports.updateBranchStatus = async (req, res, next) => {
   try {
-    const membership = await getMembership(req.user.userId);
+    const membership = await getRequestMembership(req);
 
     if (!membership) {
       return res.status(404).json({

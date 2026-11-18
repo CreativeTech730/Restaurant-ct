@@ -6,9 +6,12 @@ const path = require("path");
 const cors = require("cors");
 const helmet = require("helmet");
 const cookieParser = require("cookie-parser");
+
 const pool = require("./config/db");
-const { razorpayWebhook } =
-  require("./controllers/posPaymentController");
+
+const {
+  razorpayWebhook
+} = require("./controllers/posPaymentController");
 
 // Import API routes
 const authRoutes = require("./routes/authRoutes");
@@ -27,24 +30,41 @@ const purchaseRoutes = require("./routes/purchaseRoutes");
 const staffRoutes = require("./routes/staffRoutes");
 const reportsRoutes = require("./routes/reportsRoutes");
 const recipeRoutes = require("./routes/recipeRoutes");
+
+// Finance routes
+const financeRoutes = require("./routes/financeRoutes");
+
 const app = express();
 
 app.disable("x-powered-by");
 
+// ------------------------------------
 // Security middleware
+// ------------------------------------
+
 app.use(
- helmet({
+  helmet({
     crossOriginResourcePolicy: {
       policy: "cross-origin"
     }
   })
 );
 
+// ------------------------------------
 // CORS configuration
-app.use(cors({
-  origin: process.env.FRONTEND_URL || "http://localhost:5173",
-  credentials: true
-}));
+// ------------------------------------
+
+app.use(
+  cors({
+    origin: process.env.FRONTEND_URL || "http://localhost:5173",
+    credentials: true
+  })
+);
+
+// ------------------------------------
+// Razorpay webhook
+// Keep this BEFORE express.json()
+// ------------------------------------
 
 app.post(
   "/api/webhooks/razorpay",
@@ -52,17 +72,27 @@ app.post(
   razorpayWebhook
 );
 
+// ------------------------------------
 // Request parsing middleware
+// ------------------------------------
+
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
-// Serve uploaded restaurant logos and other uploaded files
+
+// ------------------------------------
+// Serve uploaded files
+// ------------------------------------
+
 app.use(
   "/uploads",
   express.static(path.join(__dirname, "uploads"))
 );
 
+// ------------------------------------
 // Backend home route
+// ------------------------------------
+
 app.get("/", (req, res) => {
   res.json({
     success: true,
@@ -70,7 +100,10 @@ app.get("/", (req, res) => {
   });
 });
 
+// ------------------------------------
 // Database health check
+// ------------------------------------
+
 app.get("/api/health", async (req, res) => {
   try {
     await pool.query("SELECT 1");
@@ -91,41 +124,113 @@ app.get("/api/health", async (req, res) => {
   }
 });
 
+// ------------------------------------
 // Authentication endpoints
+// ------------------------------------
+
 app.use("/api/auth", authRoutes);
 
+// ------------------------------------
 // Dashboard endpoints
+// ------------------------------------
+
 app.use("/api/dashboard", dashboardRoutes);
 
+// ------------------------------------
 // Restaurant profile endpoints
+// ------------------------------------
+
 app.use("/api/restaurant", restaurantRoutes);
+
+// ------------------------------------
 // Branch management endpoints
+// ------------------------------------
+
 app.use("/api/branches", branchRoutes);
+
+// ------------------------------------
 // Branch settings endpoints
+// ------------------------------------
+
 app.use("/api/branch-settings", branchSettingsRoutes);
+
+// ------------------------------------
 // Menu management endpoints
+// ------------------------------------
+
 app.use("/api/menu", menuRoutes);
+
+// ------------------------------------
 // POS endpoints
+// ------------------------------------
+
 app.use("/api/pos", posRoutes);
+
+// ------------------------------------
 // Order management endpoints
+// ------------------------------------
+
 app.use("/api/orders", ordersRoutes);
+
+// ------------------------------------
 // Table management endpoints
+// ------------------------------------
+
 app.use("/api/tables", tablesRoutes);
+
+// ------------------------------------
 // Inventory endpoints
+// ------------------------------------
+
 app.use("/api/inventory", inventoryRoutes);
+
+// ------------------------------------
 // Supplier management endpoints
+// ------------------------------------
+
 app.use("/api/suppliers", supplierRoutes);
+
+// ------------------------------------
 // Customer management endpoints
+// ------------------------------------
+
 app.use("/api/customers", customerRoutes);
+
+// ------------------------------------
 // Staff management endpoints
+// ------------------------------------
+
 app.use("/api/staff", staffRoutes);
+
+// ------------------------------------
 // Reports management endpoints
+// ------------------------------------
+
 app.use("/api/reports", reportsRoutes);
+
+// ------------------------------------
 // Purchase management endpoints
+// ------------------------------------
+
 app.use("/api/purchases", purchaseRoutes);
+
+// ------------------------------------
+// Recipe management endpoints
+// ------------------------------------
+
 app.use("/api/recipes", recipeRoutes);
 
+// ------------------------------------
+// Finance & Accounts endpoints
+// Admin / Owner only
+// ------------------------------------
+
+app.use("/api/finance", financeRoutes);
+
+// ------------------------------------
 // Global error handler
+// ------------------------------------
+
 app.use((error, req, res, next) => {
   console.error("Backend error:", error);
 
@@ -138,9 +243,14 @@ app.use((error, req, res, next) => {
   });
 });
 
+// ------------------------------------
 // Start server
+// ------------------------------------
+
 const PORT = process.env.PORT || 5000;
 
 app.listen(PORT, () => {
-  console.log(`Restaurant SaaS API running on port ${PORT}`);
+  console.log(
+    `Restaurant SaaS API running on port ${PORT}`
+  );
 });
