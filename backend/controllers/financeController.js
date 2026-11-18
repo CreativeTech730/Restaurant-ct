@@ -456,7 +456,6 @@ exports.createBankAccount = async (req, res) => {
         }
     }
 };
-
 // POST /api/finance/branches/:branchId/income
 exports.addIncome = async (req, res) => {
     let connection;
@@ -852,9 +851,9 @@ exports.getTransactions = async (req, res) => {
         }
     }
 };
-
 // GET /api/finance/branches/:branchId/invoice-transactions
 // Read-only combined view of sales, purchases, expenses and other income.
+// Purchase rows include their recorded purchase_items for clear reporting.
 exports.getInvoiceTransactions = async (req, res) => {
     let connection;
 
@@ -874,9 +873,7 @@ exports.getInvoiceTransactions = async (req, res) => {
             "OTHER_INCOME"
         ];
 
-        const category = String(
-            req.query.category || "ALL"
-        ).toUpperCase();
+        const category = String(req.query.category || "ALL").toUpperCase();
 
         if (!allowedCategories.includes(category)) {
             return res.status(400).json({
@@ -886,7 +883,6 @@ exports.getInvoiceTransactions = async (req, res) => {
         }
 
         const requestedLimit = Number(req.query.limit) || 100;
-
         const limit = Math.min(
             Math.max(Math.floor(requestedLimit), 1),
             200
@@ -898,22 +894,14 @@ exports.getInvoiceTransactions = async (req, res) => {
                     'SALES' AS category,
                     o.id AS record_id,
                     COALESCE(o.placed_at, o.created_at) AS transaction_date,
-                    COALESCE(
-                        NULLIF(o.invoice_number, ''),
-                        o.order_number
-                    ) AS reference,
-                    COALESCE(
-                        NULLIF(o.customer_name, ''),
-                        'Walk-in Customer'
-                    ) AS party_name,
+                    o.order_number AS reference,
+                    COALESCE(NULLIF(o.customer_name, ''), 'Walk-in Customer') AS party_name,
                     o.grand_total AS amount,
                     o.amount_paid AS amount_paid,
                     o.balance_due AS balance_due,
                     o.payment_status AS status,
                     CONCAT('POS order ', o.order_number) AS description
-
                 FROM orders o
-
                 WHERE o.restaurant_id = ?
                   AND o.branch_id = ?
                   AND o.order_status <> 'CANCELLED'
@@ -932,31 +920,19 @@ exports.getInvoiceTransactions = async (req, res) => {
                     p.grand_total AS amount,
                     p.amount_paid AS amount_paid,
                     p.balance_due AS balance_due,
-
                     CASE
-                        WHEN p.status = 'CANCELLED'
-                            THEN 'CANCELLED'
-                        WHEN p.payment_status = 'PAID'
-                            THEN 'PAID'
-                        WHEN p.payment_status = 'PARTIAL'
-                            THEN 'PARTIAL'
+                        WHEN p.status = 'CANCELLED' THEN 'CANCELLED'
+                        WHEN p.payment_status = 'PAID' THEN 'PAID'
+                        WHEN p.payment_status = 'PARTIAL' THEN 'PARTIAL'
                         ELSE 'UNPAID'
                     END AS status,
-
-                    CONCAT(
-                        'Purchase ',
-                        p.purchase_number
-                    ) AS description
-
+                    CONCAT('Purchase ', p.purchase_number) AS description
                 FROM purchases p
-
                 INNER JOIN suppliers s
                     ON s.id = p.supplier_id
                    AND s.restaurant_id = p.restaurant_id
-
                 WHERE p.restaurant_id = ?
                   AND p.branch_id = ?
-                  AND p.status <> 'CANCELLED'
             `,
 
             EXPENSE: `
@@ -966,7 +942,6 @@ exports.getInvoiceTransactions = async (req, res) => {
                     je.entry_date AS transaction_date,
                     je.entry_number AS reference,
                     je.description AS party_name,
-
                     COALESCE(
                         SUM(
                             CASE
@@ -977,7 +952,6 @@ exports.getInvoiceTransactions = async (req, res) => {
                         ),
                         0
                     ) AS amount,
-
                     COALESCE(
                         SUM(
                             CASE
@@ -988,26 +962,20 @@ exports.getInvoiceTransactions = async (req, res) => {
                         ),
                         0
                     ) AS amount_paid,
-
                     0.00 AS balance_due,
                     je.status AS status,
                     je.description AS description
-
                 FROM journal_entries je
-
                 INNER JOIN journal_entry_lines jl
                     ON jl.journal_entry_id = je.id
                    AND jl.restaurant_id = je.restaurant_id
-
                 INNER JOIN chart_of_accounts coa
                     ON coa.id = jl.account_id
                    AND coa.restaurant_id = je.restaurant_id
-
                 WHERE je.restaurant_id = ?
                   AND je.branch_id = ?
                   AND je.status = 'POSTED'
                   AND coa.account_type = 'EXPENSE'
-
                 GROUP BY
                     je.id,
                     je.entry_date,
@@ -1023,7 +991,6 @@ exports.getInvoiceTransactions = async (req, res) => {
                     je.entry_date AS transaction_date,
                     je.entry_number AS reference,
                     je.description AS party_name,
-
                     COALESCE(
                         SUM(
                             CASE
@@ -1034,7 +1001,6 @@ exports.getInvoiceTransactions = async (req, res) => {
                         ),
                         0
                     ) AS amount,
-
                     COALESCE(
                         SUM(
                             CASE
@@ -1045,26 +1011,20 @@ exports.getInvoiceTransactions = async (req, res) => {
                         ),
                         0
                     ) AS amount_paid,
-
                     0.00 AS balance_due,
                     je.status AS status,
                     je.description AS description
-
                 FROM journal_entries je
-
                 INNER JOIN journal_entry_lines jl
                     ON jl.journal_entry_id = je.id
                    AND jl.restaurant_id = je.restaurant_id
-
                 INNER JOIN chart_of_accounts coa
                     ON coa.id = jl.account_id
                    AND coa.restaurant_id = je.restaurant_id
-
                 WHERE je.restaurant_id = ?
                   AND je.branch_id = ?
                   AND je.status = 'POSTED'
                   AND coa.account_code = '4002'
-
                 GROUP BY
                     je.id,
                     je.entry_date,
@@ -1075,16 +1035,11 @@ exports.getInvoiceTransactions = async (req, res) => {
         };
 
         const selected = category === "ALL"
-            ? [
-                "SALES",
-                "PURCHASE",
-                "EXPENSE",
-                "OTHER_INCOME"
-            ]
+            ? ["SALES", "PURCHASE", "EXPENSE", "OTHER_INCOME"]
             : [category];
 
-        // Execute each category query independently.
-        // This avoids SQL UNION ALL compatibility issues.
+        // Execute each category query separately. This avoids UNION ALL
+        // column-type/metadata incompatibilities between the queries.
         const rows = [];
 
         for (const key of selected) {
@@ -1095,24 +1050,16 @@ exports.getInvoiceTransactions = async (req, res) => {
                 );
 
                 rows.push(...categoryRows);
-
             } catch (queryError) {
-                console.error(
-                    `Finance ${key} query failed:`,
-                    queryError
-                );
-
+                console.error(`Finance ${key} query failed:`, queryError);
                 throw queryError;
             }
         }
 
-        // Sort all categories together by date, newest first.
+        // Sort all categories together before applying the result limit.
         rows.sort((a, b) => {
-            const dateA =
-                new Date(a.transaction_date).getTime() || 0;
-
-            const dateB =
-                new Date(b.transaction_date).getTime() || 0;
+            const dateA = new Date(a.transaction_date).getTime() || 0;
+            const dateB = new Date(b.transaction_date).getTime() || 0;
 
             if (dateA !== dateB) {
                 return dateB - dateA;
@@ -1121,15 +1068,90 @@ exports.getInvoiceTransactions = async (req, res) => {
             return Number(b.record_id) - Number(a.record_id);
         });
 
-        // Apply the requested limit after combining all categories.
         const limitedRows = rows.slice(0, limit);
+                // Fetch item details for the purchase records in this response.
+        const purchaseIds = limitedRows
+            .filter((row) => row.category === "PURCHASE")
+            .map((row) => Number(row.record_id));
+
+        let purchaseItems = [];
+
+        if (purchaseIds.length > 0) {
+            const placeholders = purchaseIds.map(() => "?").join(",");
+
+            const [itemRows] = await connection.execute(
+                `
+                    SELECT
+                        id,
+                        purchase_id,
+                        inventory_item_id,
+                        item_name,
+                        quantity,
+                        unit,
+                        unit_cost,
+                        gst_rate,
+                        discount_amount,
+                        taxable_amount,
+                        tax_amount,
+                        line_total
+                    FROM purchase_items
+                    WHERE restaurant_id = ?
+                      AND branch_id = ?
+                      AND purchase_id IN (${placeholders})
+                    ORDER BY purchase_id ASC, id ASC
+                `,
+                [restaurantId, branchId, ...purchaseIds]
+            );
+
+            purchaseItems = itemRows;
+        }
+
+        // Group items by purchase ID and convert DECIMAL values to numbers.
+        const itemsByPurchase = new Map();
+
+        for (const item of purchaseItems) {
+            const purchaseId = Number(item.purchase_id);
+
+            if (!itemsByPurchase.has(purchaseId)) {
+                itemsByPurchase.set(purchaseId, []);
+            }
+
+            itemsByPurchase.get(purchaseId).push({
+                id: Number(item.id),
+                inventory_item_id: Number(item.inventory_item_id),
+                item_name: item.item_name,
+                quantity: Number(item.quantity),
+                unit: item.unit,
+                unit_cost: Number(item.unit_cost),
+                gst_rate: Number(item.gst_rate),
+                discount_amount: Number(item.discount_amount),
+                taxable_amount: Number(item.taxable_amount),
+                tax_amount: Number(item.tax_amount),
+                line_total: Number(item.line_total)
+            });
+        }
+
+        const result = limitedRows.map((row) => {
+            if (row.category !== "PURCHASE") {
+                return row;
+            }
+
+            const items = itemsByPurchase.get(Number(row.record_id)) || [];
+
+            return {
+                ...row,
+                items,
+                item_count: items.length
+            };
+        });
 
         return res.json({
             success: true,
-            data: limitedRows
+            data: result
         });
 
     } catch (error) {
+        console.error("Get invoice transactions error:", error);
         return sendError(res, error);
     } finally {
         if (connection) {
