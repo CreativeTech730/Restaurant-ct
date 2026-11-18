@@ -22,11 +22,55 @@ const emptyCategory = {
   description: "",
 };
 
+const UNIT_OPTIONS = {
+  weight: [
+    { value: "kg", label: "Kilogram (kg)" },
+    { value: "g", label: "Gram (g)" },
+  ],
+  volume: [
+    { value: "litre", label: "Litre (L)" },
+    { value: "ml", label: "Millilitre (ml)" },
+  ],
+  count: [
+    { value: "pieces", label: "Pieces (pcs)" },
+  ],
+};
+
+const getMeasurementTypeFromUnit = (unit) => {
+  const normalized = String(unit || "").trim().toLowerCase();
+
+  if (["kg", "g", "gram", "grams"].includes(normalized)) return "weight";
+  if (["litre", "liter", "l", "ml", "millilitre", "milliliter"].includes(normalized)) {
+    return "volume";
+  }
+  if (["piece", "pieces", "pc", "pcs"].includes(normalized)) return "count";
+
+  return "weight";
+};
+
+const getCanonicalUnit = (unit) => {
+  const normalized = String(unit || "").trim().toLowerCase();
+  const aliases = {
+    gram: "g",
+    grams: "g",
+    liter: "litre",
+    l: "litre",
+    millilitre: "ml",
+    milliliter: "ml",
+    piece: "pieces",
+    pc: "pieces",
+    pcs: "pieces",
+  };
+
+  return aliases[normalized] || normalized;
+};
+
 const emptyItem = {
   category_id: "",
   item_name: "",
   item_code: "",
   description: "",
+  measurement_type: "weight",
   unit: "kg",
   minimum_stock: "0",
   purchase_price: "0",
@@ -293,7 +337,8 @@ export default function Inventory() {
             item_name: item.item_name || "",
             item_code: item.item_code || "",
             description: item.description || "",
-            unit: item.unit || "kg",
+            measurement_type: getMeasurementTypeFromUnit(item.unit),
+            unit: getCanonicalUnit(item.unit || "kg"),
             minimum_stock: String(item.minimum_stock ?? 0),
             purchase_price: String(item.purchase_price ?? 0),
           }
@@ -321,6 +366,7 @@ export default function Inventory() {
         item_name: itemForm.item_name.trim(),
         item_code: itemForm.item_code.trim(),
         description: itemForm.description.trim(),
+        // measurement_type is a UI grouping; the selected canonical unit is stored in MySQL.
         minimum_stock: Number(itemForm.minimum_stock),
         purchase_price: Number(itemForm.purchase_price),
       };
@@ -830,7 +876,9 @@ export default function Inventory() {
                         <td>{item.item_code || "—"}</td>
                         <td>{item.category_name || "Uncategorized"}</td>
                         <td>{item.unit}</td>
-                        <td>{item.minimum_stock}</td>
+                        <td>
+                          {Number(item.minimum_stock || 0).toLocaleString("en-IN")} {item.unit}
+                        </td>
                         <td>{formatCurrency(item.purchase_price)}</td>
                         <td>
                           <div className="inventory-category-actions">
@@ -1139,16 +1187,42 @@ export default function Inventory() {
                 </label>
 
                 <label>
+                  Measurement Type *
+                  <select
+                    value={itemForm.measurement_type}
+                    onChange={(event) => {
+                      const nextType = event.target.value;
+                      const firstUnit = UNIT_OPTIONS[nextType][0].value;
+
+                      setItemForm({
+                        ...itemForm,
+                        measurement_type: nextType,
+                        unit: firstUnit,
+                      });
+                    }}
+                    required
+                  >
+                    <option value="weight">Weight</option>
+                    <option value="volume">Volume</option>
+                    <option value="count">Count</option>
+                  </select>
+                </label>
+
+                <label>
                   Measurement Unit *
-                  <input
+                  <select
                     value={itemForm.unit}
                     onChange={(event) =>
                       setItemForm({ ...itemForm, unit: event.target.value })
                     }
-                    placeholder="kg, litre, pieces"
-                    maxLength={30}
                     required
-                  />
+                  >
+                    {UNIT_OPTIONS[itemForm.measurement_type].map((unitOption) => (
+                      <option key={unitOption.value} value={unitOption.value}>
+                        {unitOption.label}
+                      </option>
+                    ))}
+                  </select>
                 </label>
 
                 <label>
@@ -1249,7 +1323,7 @@ export default function Inventory() {
             <form onSubmit={saveStockEdit}>
               <div className="inventory-form-grid">
                 <label>
-                  Available Quantity *
+                  Available Quantity ({stock.find((item) => String(item.branch_inventory_id) === String(editingStockId))?.unit || "unit"}) *
                   <input
                     type="number"
                     min="0"
@@ -1266,7 +1340,7 @@ export default function Inventory() {
                 </label>
 
                 <label>
-                  Reorder Level *
+                  Reorder Level ({stock.find((item) => String(item.branch_inventory_id) === String(editingStockId))?.unit || "unit"}) *
                   <input
                     type="number"
                     min="0"
@@ -1283,7 +1357,7 @@ export default function Inventory() {
                 </label>
 
                 <label className="inventory-full-width">
-                  Maximum Stock
+                  Maximum Stock ({stock.find((item) => String(item.branch_inventory_id) === String(editingStockId))?.unit || "unit"})
                   <input
                     type="number"
                     min="0"
@@ -1399,7 +1473,7 @@ export default function Inventory() {
                 </label>
 
                 <label>
-                  Quantity *
+                  Quantity ({items.find((item) => String(item.id) === String(stockForm.inventory_item_id))?.unit || "unit"}) *
                   <input
                     type="number"
                     min="0.001"

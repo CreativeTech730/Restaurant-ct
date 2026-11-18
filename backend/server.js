@@ -26,6 +26,7 @@ const customerRoutes = require("./routes/customerRoutes");
 const purchaseRoutes = require("./routes/purchaseRoutes");
 const staffRoutes = require("./routes/staffRoutes");
 const reportsRoutes = require("./routes/reportsRoutes");
+const recipeRoutes = require("./routes/recipeRoutes");
 const app = express();
 
 app.disable("x-powered-by");
@@ -122,6 +123,7 @@ app.use("/api/staff", staffRoutes);
 app.use("/api/reports", reportsRoutes);
 // Purchase management endpoints
 app.use("/api/purchases", purchaseRoutes);
+app.use("/api/recipes", recipeRoutes);
 
 // Global error handler
 app.use((error, req, res, next) => {

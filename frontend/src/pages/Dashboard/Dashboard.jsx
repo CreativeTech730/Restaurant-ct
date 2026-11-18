@@ -18,6 +18,7 @@ import Suppliers from "../Suppliers/Suppliers";
 import Customers from "../Customers/Customers";
 import Staff from "../Staff/Staff";
 import Reports from "../Reports/Reports";
+import Recipes from "../Recipes/Recipes";
 
 import {
   LayoutDashboard,
@@ -84,6 +85,8 @@ const navigation = [
       { name: "Category Management", icon: Tags },
       { name: "Kitchen Display", icon: ChefHat },
       { name: "Inventory", icon: Package },
+      { name: "Recipes", icon: ChefHat },
+
       { name: "Purchases", icon: ShoppingBag },
       { name: "Suppliers", icon: Truck },
       { name: "Customers", icon: Users },
@@ -1268,6 +1271,8 @@ function Dashboard() {
               <Kitchen />
             ) : activePage === "Inventory" ? (
               <Inventory />
+            ) : activePage === "Recipes" ? (
+              <Recipes />
             ) : activePage === "Purchases" ? (
               <Purchases />
             ) : activePage === "Suppliers" ? (

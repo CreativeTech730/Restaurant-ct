@@ -1,6 +1,250 @@
-
 const db = require("../config/db");
 const crypto = require("crypto");
+
+// ==========================================
+// RECIPE INVENTORY HELPERS
+// ==========================================
+
+const UNIT_CONVERSIONS = {
+  g: { group: "weight", factor: 1 },
+  gram: { group: "weight", factor: 1 },
+  grams: { group: "weight", factor: 1 },
+  kg: { group: "weight", factor: 1000 },
+
+  ml: { group: "volume", factor: 1 },
+  millilitre: { group: "volume", factor: 1 },
+  milliliter: { group: "volume", factor: 1 },
+  litre: { group: "volume", factor: 1000 },
+  liter: { group: "volume", factor: 1000 },
+
+  piece: { group: "count", factor: 1 },
+  pieces: { group: "count", factor: 1 },
+  pc: { group: "count", factor: 1 },
+  pcs: { group: "count", factor: 1 },
+};
+
+function convertStockQuantity(quantity, fromUnit, toUnit) {
+  const from = UNIT_CONVERSIONS[String(fromUnit).trim().toLowerCase()];
+
+  const to = UNIT_CONVERSIONS[String(toUnit).trim().toLowerCase()];
+
+  if (!from || !to || from.group !== to.group) {
+    throw new Error(
+      `Cannot convert recipe unit ${fromUnit} to inventory unit ${toUnit}.`,
+    );
+  }
+
+  return (Number(quantity) * from.factor) / to.factor;
+}
+
+async function deductRecipeStock(
+  connection,
+  { restaurantId, branchId, orderId, userId, items },
+) {
+  const menuItemIds = items.map((item) => Number(item.menuItem.id));
+
+  const placeholders = menuItemIds.map(() => "?").join(",");
+
+  const [recipes] = await connection.execute(
+    `SELECT
+       ri.menu_item_id,
+       ri.inventory_item_id,
+       ri.quantity_required,
+       ri.unit AS recipe_unit,
+       ii.item_name,
+       ii.unit AS inventory_unit
+     FROM recipe_items ri
+     INNER JOIN inventory_items ii
+       ON ii.id = ri.inventory_item_id
+      AND ii.restaurant_id = ri.restaurant_id
+      AND ii.is_active = 1
+     WHERE ri.restaurant_id = ?
+       AND ri.menu_item_id IN (${placeholders})
+     ORDER BY ri.inventory_item_id`,
+    [restaurantId, ...menuItemIds],
+  );
+
+  // Menu items without configured recipes are not stock-tracked.
+  // Configure recipes for all dishes that must require ingredients.
+
+  if (recipes.length === 0) {
+    return [];
+  }
+
+  const orderQuantities = new Map();
+
+  for (const item of items) {
+    const id = Number(item.menuItem.id);
+
+    orderQuantities.set(
+      id,
+      (orderQuantities.get(id) || 0) + Number(item.quantity),
+    );
+  }
+
+  // Combine ingredient requirements across all ordered dishes.
+  const requirements = new Map();
+
+  for (const recipe of recipes) {
+    const menuQuantity = orderQuantities.get(Number(recipe.menu_item_id)) || 0;
+
+    const requiredQuantity = convertStockQuantity(
+      Number(recipe.quantity_required) * menuQuantity,
+      recipe.recipe_unit,
+      recipe.inventory_unit,
+    );
+
+    const inventoryId = Number(recipe.inventory_item_id);
+
+    const existing = requirements.get(inventoryId) || {
+      inventory_item_id: inventoryId,
+      item_name: recipe.item_name,
+      unit: recipe.inventory_unit,
+      required_quantity: 0,
+    };
+
+    existing.required_quantity += requiredQuantity;
+
+    requirements.set(inventoryId, existing);
+  }
+
+  const ingredientIds = [...requirements.keys()].sort((a, b) => a - b);
+
+  const ingredientPlaceholders = ingredientIds.map(() => "?").join(",");
+
+  // Lock branch stock rows to prevent simultaneous overselling.
+  const [stockRows] = await connection.execute(
+    `SELECT
+       bi.id,
+       bi.inventory_item_id,
+       bi.current_quantity,
+       bi.average_cost,
+       ii.item_name,
+       ii.unit
+     FROM branch_inventory bi
+     INNER JOIN inventory_items ii
+       ON ii.id = bi.inventory_item_id
+      AND ii.restaurant_id = bi.restaurant_id
+     WHERE bi.restaurant_id = ?
+       AND bi.branch_id = ?
+       AND bi.inventory_item_id IN (${ingredientPlaceholders})
+       AND bi.is_active = 1
+     ORDER BY bi.inventory_item_id
+     FOR UPDATE`,
+    [restaurantId, branchId, ...ingredientIds],
+  );
+
+  const stockMap = new Map(
+    stockRows.map((row) => [Number(row.inventory_item_id), row]),
+  );
+
+  // Validate every ingredient before deducting anything.
+  const insufficient = [];
+
+  for (const requirement of requirements.values()) {
+    const stock = stockMap.get(requirement.inventory_item_id);
+
+    if (!stock) {
+      insufficient.push({
+        ingredient: requirement.item_name,
+        required: requirement.required_quantity,
+        available: 0,
+        unit: requirement.unit,
+      });
+
+      continue;
+    }
+
+    const available = Number(stock.current_quantity);
+
+    if (available + 0.000001 < requirement.required_quantity) {
+      insufficient.push({
+        ingredient: requirement.item_name,
+        required: Number(requirement.required_quantity.toFixed(3)),
+        available,
+        unit: requirement.unit,
+      });
+    }
+  }
+
+  if (insufficient.length > 0) {
+    const error = new Error(
+      "Insufficient inventory: " +
+        insufficient
+          .map(
+            (item) =>
+              `${item.ingredient} (Required: ${item.required} ${item.unit}, Available: ${item.available} ${item.unit})`,
+          )
+          .join("; "),
+    );
+
+    error.statusCode = 409;
+    error.inventoryDetails = insufficient;
+
+    throw error;
+  }
+
+  // Deduct all ingredients and record their movements.
+  const deductions = [];
+
+  for (const requirement of requirements.values()) {
+    const stock = stockMap.get(requirement.inventory_item_id);
+
+    const before = Number(stock.current_quantity);
+
+    const quantity = Number(requirement.required_quantity.toFixed(3));
+
+    const after = Number((before - quantity).toFixed(3));
+
+    await connection.execute(
+      `UPDATE branch_inventory
+       SET current_quantity = ?
+       WHERE id = ?
+         AND restaurant_id = ?
+         AND branch_id = ?`,
+      [after, stock.id, restaurantId, branchId],
+    );
+
+    await connection.execute(
+      `INSERT INTO stock_transactions (
+         restaurant_id,
+         branch_id,
+         inventory_item_id,
+         transaction_type,
+         quantity,
+         quantity_before,
+         quantity_after,
+         unit_cost,
+         reference_type,
+         reference_id,
+         notes,
+         created_by_user_id
+       )
+       VALUES (?, ?, ?, 'USAGE', ?, ?, ?, ?, 'ORDER', ?, ?, ?)`,
+      [
+        restaurantId,
+        branchId,
+        requirement.inventory_item_id,
+        quantity,
+        before,
+        after,
+        Number(stock.average_cost || 0),
+        orderId,
+        `Recipe consumption for order #${orderId}`,
+        userId,
+      ],
+    );
+
+    deductions.push({
+      ingredient: requirement.item_name,
+      quantity,
+      unit: requirement.unit,
+      remaining: after,
+    });
+  }
+
+  return deductions;
+}
 
 // ==========================================
 // COMMON HELPERS
@@ -38,7 +282,7 @@ exports.getPosMenu = async (req, res) => {
          AND status = 'active'
        ORDER BY id ASC
        LIMIT 1`,
-      [userId]
+      [userId],
     );
 
     if (memberships.length === 0) {
@@ -75,7 +319,7 @@ exports.getPosMenu = async (req, res) => {
          AND restaurant_id = ?
          AND is_active = 1
        LIMIT 1`,
-      [branchId, membership.restaurant_id]
+      [branchId, membership.restaurant_id],
     );
 
     if (branches.length === 0) {
@@ -115,7 +359,7 @@ exports.getPosMenu = async (req, res) => {
           mc.display_order ASC,
           mi.display_order ASC,
           mi.item_name ASC`,
-      [branchId, membership.restaurant_id]
+      [branchId, membership.restaurant_id],
     );
 
     const [categories] = await db.execute(
@@ -124,7 +368,7 @@ exports.getPosMenu = async (req, res) => {
        WHERE restaurant_id = ?
          AND is_active = 1
        ORDER BY display_order ASC, category_name ASC`,
-      [membership.restaurant_id]
+      [membership.restaurant_id],
     );
 
     const [upiSettings] = await db.execute(
@@ -132,7 +376,7 @@ exports.getPosMenu = async (req, res) => {
        FROM restaurants
        WHERE id = ?
        LIMIT 1`,
-      [membership.restaurant_id]
+      [membership.restaurant_id],
     );
 
     return res.json({
@@ -280,12 +524,7 @@ exports.createOrder = async (req, res) => {
       });
     }
 
-    const validPaymentMethods = [
-      "CASH",
-      "UPI",
-      "BANK_TRANSFER",
-      "OTHER",
-    ];
+    const validPaymentMethods = ["CASH", "UPI", "BANK_TRANSFER", "OTHER"];
 
     for (const payment of payments) {
       if (
@@ -312,7 +551,7 @@ exports.createOrder = async (req, res) => {
          AND status = 'active'
        ORDER BY id ASC
        LIMIT 1`,
-      [userId]
+      [userId],
     );
 
     if (memberships.length === 0) {
@@ -349,7 +588,7 @@ exports.createOrder = async (req, res) => {
          AND restaurant_id = ?
          AND is_active = 1
        LIMIT 1`,
-      [branchId, membership.restaurant_id]
+      [branchId, membership.restaurant_id],
     );
 
     if (branches.length === 0) {
@@ -387,7 +626,7 @@ exports.createOrder = async (req, res) => {
          AND mi.is_available = 1
          AND COALESCE(bmi.is_available, 1) = 1
          AND (mi.category_id IS NULL OR mc.is_active = 1)`,
-      [branchId, membership.restaurant_id, ...menuItemIds]
+      [branchId, membership.restaurant_id, ...menuItemIds],
     );
 
     if (menuItems.length !== menuItemIds.length) {
@@ -397,9 +636,7 @@ exports.createOrder = async (req, res) => {
       });
     }
 
-    const menuMap = new Map(
-      menuItems.map((item) => [String(item.id), item])
-    );
+    const menuMap = new Map(menuItems.map((item) => [String(item.id), item]));
 
     // --------------------------------------
     // 4. CALCULATE BILL AMOUNTS
@@ -432,7 +669,7 @@ exports.createOrder = async (req, res) => {
 
     const subtotalPaise = calculatedItems.reduce(
       (sum, item) => sum + item.basePaise,
-      0
+      0,
     );
 
     const discountPaise = toPaise(discount);
@@ -455,9 +692,7 @@ exports.createOrder = async (req, res) => {
             ? 0
             : Math.min(
                 remainingDiscount,
-                Math.round(
-                  (discountPaise * item.basePaise) / subtotalPaise
-                )
+                Math.round((discountPaise * item.basePaise) / subtotalPaise),
               );
 
       item.discountPaise = allocatedDiscount;
@@ -466,27 +701,25 @@ exports.createOrder = async (req, res) => {
       item.taxablePaise = item.basePaise - allocatedDiscount;
 
       // GST is calculated after discount
-      item.taxPaise = Math.round(
-        (item.taxablePaise * item.gstRate) / 100
-      );
+      item.taxPaise = Math.round((item.taxablePaise * item.gstRate) / 100);
 
       item.lineTotalPaise = item.taxablePaise + item.taxPaise;
     });
 
     const taxPaise = calculatedItems.reduce(
       (sum, item) => sum + item.taxPaise,
-      0
+      0,
     );
 
     const grandTotalPaise = calculatedItems.reduce(
       (sum, item) => sum + item.lineTotalPaise,
-      0
+      0,
     );
 
     // Combined payment attempts cannot exceed bill total.
     const totalAttemptedPaymentPaise = payments.reduce(
       (sum, payment) => sum + toPaise(payment.amount),
-      0
+      0,
     );
 
     if (totalAttemptedPaymentPaise > grandTotalPaise) {
@@ -532,13 +765,11 @@ exports.createOrder = async (req, res) => {
            AND branch_id = ?
            AND is_active = 1
          FOR UPDATE`,
-        [tableId, membership.restaurant_id, branchId]
+        [tableId, membership.restaurant_id, branchId],
       );
 
       if (tables.length === 0) {
-        const tableError = new Error(
-          "Selected dining table was not found."
-        );
+        const tableError = new Error("Selected dining table was not found.");
         tableError.statusCode = 404;
         throw tableError;
       }
@@ -598,10 +829,22 @@ exports.createOrder = async (req, res) => {
         fromPaise(totalPaymentPaise),
         fromPaise(balanceDuePaise),
         notes || null,
-      ]
+      ],
     );
 
     const orderId = orderResult.insertId;
+
+    // --------------------------------------
+    // DEDUCT RECIPE INVENTORY
+    // --------------------------------------
+
+    const stockDeductions = await deductRecipeStock(connection, {
+      restaurantId: membership.restaurant_id,
+      branchId,
+      orderId,
+      userId,
+      items: calculatedItems,
+    });
 
     // Mark the selected table occupied within the same transaction.
     if (order_type === "DINE_IN") {
@@ -613,13 +856,11 @@ exports.createOrder = async (req, res) => {
            AND branch_id = ?
            AND status = 'AVAILABLE'
            AND is_active = 1`,
-        [tableId, membership.restaurant_id, branchId]
+        [tableId, membership.restaurant_id, branchId],
       );
 
       if (tableUpdate.affectedRows !== 1) {
-        const tableError = new Error(
-          "Unable to reserve the selected table."
-        );
+        const tableError = new Error("Unable to reserve the selected table.");
         tableError.statusCode = 409;
         throw tableError;
       }
@@ -662,7 +903,7 @@ exports.createOrder = async (req, res) => {
           fromPaise(item.taxPaise),
           fromPaise(item.lineTotalPaise),
           item.itemNotes,
-        ]
+        ],
       );
     }
 
@@ -677,8 +918,7 @@ exports.createOrder = async (req, res) => {
 
       // Cash is received at the counter.
       // Other payment methods remain pending until confirmed.
-      const paymentStatus =
-        method === "CASH" ? "SUCCESS" : "PENDING";
+      const paymentStatus = method === "CASH" ? "SUCCESS" : "PENDING";
 
       const paymentProvider =
         method === "UPI"
@@ -717,7 +957,7 @@ exports.createOrder = async (req, res) => {
           userId,
           paymentStatus,
           paymentProvider,
-        ]
+        ],
       );
 
       createdPayments.push({
@@ -754,6 +994,7 @@ exports.createOrder = async (req, res) => {
         amount_paid: fromPaise(totalPaymentPaise),
         balance_due: fromPaise(balanceDuePaise),
         payments: createdPayments,
+        stock_deductions: stockDeductions,
       },
     });
   } catch (error) {
@@ -803,7 +1044,7 @@ exports.getOrderInvoice = async (req, res) => {
          AND status = 'active'
        ORDER BY id ASC
        LIMIT 1`,
-      [userId]
+      [userId],
     );
 
     if (memberships.length === 0) {
@@ -918,7 +1159,7 @@ exports.getOrderInvoice = async (req, res) => {
          AND restaurant_id = ?
          AND branch_id = ?
        ORDER BY id ASC`,
-      [orderId, membership.restaurant_id, order.branch_id]
+      [orderId, membership.restaurant_id, order.branch_id],
     );
 
     // Load saved payment records.
@@ -940,7 +1181,7 @@ exports.getOrderInvoice = async (req, res) => {
          AND restaurant_id = ?
          AND branch_id = ?
        ORDER BY id ASC`,
-      [orderId, membership.restaurant_id, order.branch_id]
+      [orderId, membership.restaurant_id, order.branch_id],
     );
 
     return res.status(200).json({

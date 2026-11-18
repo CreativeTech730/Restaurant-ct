@@ -19,6 +19,7 @@ import POS from "./pages/POS/POS";
 import Orders from "./pages/Orders/Orders";
 import Kitchen from "./pages/Kitchen/Kitchen";
 import Tables from "./pages/Tables/Tables";
+import Recipes from "./pages/Recipes/Recipes";
 
 import "./App.css";
 
@@ -116,6 +117,14 @@ function App() {
             element={
               <ProtectedRoute>
                 <Tables />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/recipes"
+            element={
+              <ProtectedRoute>
+                <Recipes />
               </ProtectedRoute>
             }
           />
