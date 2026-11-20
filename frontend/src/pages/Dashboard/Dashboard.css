@@ -128,3 +128,180 @@
     min-width: 0;
   }
 }
+
+
+/* ========================================
+   RESTAURANT WORKSPACE DROPDOWN
+======================================== */
+
+.restaurant-dropdown-wrapper {
+  position: relative;
+  margin: 0 12px 16px;
+  z-index: 50;
+}
+
+/* Workspace trigger */
+.restaurant-dropdown-wrapper .sidebar-restaurant {
+  width: 100%;
+  cursor: pointer;
+  text-align: left;
+  border: 1px solid transparent;
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.restaurant-dropdown-wrapper .sidebar-restaurant:hover,
+.restaurant-dropdown-wrapper .sidebar-restaurant.dropdown-active {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+/* Arrow animation */
+.restaurant-dropdown-arrow {
+  margin-left: auto;
+  flex-shrink: 0;
+  transition: transform 0.25s ease;
+}
+
+.restaurant-dropdown-arrow.rotated {
+  transform: rotate(180deg);
+}
+
+/* Dropdown menu */
+.restaurant-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+
+  background: #ffffff;
+  border: 1px solid #e5ece8;
+  border-radius: 12px;
+
+  padding: 7px;
+  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.18);
+
+  animation: restaurantDropdownIn 0.18s ease;
+  z-index: 100;
+}
+
+@keyframes restaurantDropdownIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Dropdown heading */
+.restaurant-dropdown-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+}
+
+.restaurant-dropdown-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #15945b;
+}
+
+.restaurant-dropdown-header strong {
+  font-size: 14px;
+  color: #1c2c25;
+  word-break: break-word;
+}
+
+.restaurant-dropdown-header > span:last-child {
+  font-size: 12px;
+  color: #78877e;
+}
+
+/* Divider */
+.restaurant-dropdown-divider {
+  height: 1px;
+  background: #edf1ee;
+  margin: 5px 0;
+}
+
+/* Menu items */
+.restaurant-dropdown-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+
+  padding: 11px 12px;
+
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+
+  color: #42534a;
+  font-size: 13px;
+  font-weight: 500;
+
+  cursor: pointer;
+  transition:
+    background 0.18s ease,
+    color 0.18s ease;
+}
+
+.restaurant-dropdown-item svg {
+  flex-shrink: 0;
+  color: #73847a;
+}
+
+.restaurant-dropdown-item:hover {
+  background: #edf7f1;
+  color: #13794c;
+}
+
+.restaurant-dropdown-item:hover svg {
+  color: #15945b;
+}
+
+/* Sign out */
+.restaurant-dropdown-item.logout-item {
+  color: #dc4545;
+}
+
+.restaurant-dropdown-item.logout-item svg {
+  color: #dc4545;
+}
+
+.restaurant-dropdown-item.logout-item:hover {
+  background: #fff1f1;
+}
+
+/* Mobile adjustment */
+@media (max-width: 768px) {
+  .restaurant-dropdown-menu {
+    max-width: 100%;
+  }
+}
+
+/* Fix restaurant name text color in sidebar */
+.restaurant-dropdown-wrapper .restaurant-info strong {
+  color: #ffffff;
+}
+
+.restaurant-dropdown-wrapper .restaurant-info span {
+  color: rgba(255, 255, 255, 0.75);
+}
+
+/* Sidebar restaurant dropdown arrow */
+.restaurant-dropdown-wrapper .restaurant-dropdown-arrow {
+  color: #ffffff;
+}
+
+.restaurant-dropdown-wrapper .sidebar-restaurant > svg {
+  color: #ffffff;
+}

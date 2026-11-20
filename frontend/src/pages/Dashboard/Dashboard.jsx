@@ -178,6 +178,7 @@ function Dashboard() {
   const [activePage, setActivePage] = useState("Dashboard");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [restaurantDropdownOpen, setRestaurantDropdownOpen] = useState(false);
 
   const [dashboardData, setDashboardData] = useState(null);
   const [dashboardLoading, setDashboardLoading] = useState(true);
@@ -446,18 +447,81 @@ function Dashboard() {
           </button>
         </div>
 
-        {/* Restaurant information */}
-        <div className="sidebar-restaurant">
-          <div className="restaurant-avatar">
-            <Utensils size={19} />
-          </div>
+        {/* Restaurant Workspace Dropdown */}
+        <div className="restaurant-dropdown-wrapper">
+          <button
+            className={`sidebar-restaurant ${
+              restaurantDropdownOpen ? "dropdown-active" : ""
+            }`}
+            onClick={() => setRestaurantDropdownOpen((prev) => !prev)}
+            aria-expanded={restaurantDropdownOpen}
+            aria-label="Open restaurant workspace menu"
+          >
+            <div className="restaurant-avatar">
+              <Utensils size={19} />
+            </div>
 
-          <div className="restaurant-info">
-            <strong>{restaurantName}</strong>
-            <span>{restaurantRole} account</span>
-          </div>
+            <div className="restaurant-info">
+              <strong>{restaurantName}</strong>
+              <span>{restaurantRole} account</span>
+            </div>
 
-          <ChevronDown size={16} />
+            <ChevronDown
+              size={16}
+              className={`restaurant-dropdown-arrow ${
+                restaurantDropdownOpen ? "rotated" : ""
+              }`}
+            />
+          </button>
+
+          {restaurantDropdownOpen && (
+            <div className="restaurant-dropdown-menu">
+              <div className="restaurant-dropdown-header">
+                <span className="restaurant-dropdown-label">WORKSPACE</span>
+
+                <strong>{restaurantName}</strong>
+
+                <span>{restaurantRole} account</span>
+              </div>
+
+              <div className="restaurant-dropdown-divider" />
+
+              <button
+                className="restaurant-dropdown-item"
+                onClick={() => {
+                  setRestaurantDropdownOpen(false);
+                  handleNavigation("Staff");
+                }}
+              >
+                <Users size={17} />
+                <span>Manage Team</span>
+              </button>
+
+              <button
+                className="restaurant-dropdown-item"
+                onClick={() => {
+                  setRestaurantDropdownOpen(false);
+                  handleNavigation("Settings");
+                }}
+              >
+                <Settings size={17} />
+                <span>Restaurant Settings</span>
+              </button>
+
+              <div className="restaurant-dropdown-divider" />
+
+              <button
+                className="restaurant-dropdown-item logout-item"
+                onClick={() => {
+                  setRestaurantDropdownOpen(false);
+                  handleLogout();
+                }}
+              >
+                <LogOut size={17} />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Navigation */}
