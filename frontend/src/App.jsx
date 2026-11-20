@@ -1,26 +1,27 @@
 
-import {
-  BrowserRouter,
-  Routes,
-  Route,
-  Navigate
-} from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import { AuthProvider } from "./context/AuthContext";
 import ProtectedRoute from "./routes/ProtectedRoute";
 
+// Auth pages
 import Login from "./pages/Auth/Login";
+import ForgotPassword from "./pages/Auth/ForgotPassword";
 import Register from "./pages/Auth/Register";
 
+// Main pages
 import Dashboard from "./pages/Dashboard/Dashboard";
-
 import RestaurantProfile from "./pages/Settings/RestaurantProfile";
 
+// Branches
 import Branches from "./pages/Branches/Branches";
 import BranchSettings from "./pages/Branches/BranchSettings";
 
+// Menu
 import Menu from "./pages/Menu/Menu";
 import Categories from "./pages/Menu/Categories";
+
+// Restaurant operations
 import POS from "./pages/POS/POS";
 import Orders from "./pages/Orders/Orders";
 import Kitchen from "./pages/Kitchen/Kitchen";
@@ -37,16 +38,15 @@ function App() {
     <BrowserRouter>
       <AuthProvider>
         <Routes>
+          {/* Default route */}
+          <Route path="/" element={<Navigate to="/login" replace />} />
 
-          <Route
-            path="/"
-            element={<Navigate to="/login" replace />}
-          />
-
+          {/* Authentication */}
           <Route path="/login" element={<Login />} />
-
+          <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/register" element={<Register />} />
 
+          {/* Dashboard */}
           <Route
             path="/dashboard"
             element={
@@ -56,6 +56,7 @@ function App() {
             }
           />
 
+          {/* Restaurant Settings */}
           <Route
             path="/settings/restaurant"
             element={
@@ -65,6 +66,7 @@ function App() {
             }
           />
 
+          {/* Branches */}
           <Route
             path="/branches"
             element={
@@ -83,6 +85,7 @@ function App() {
             }
           />
 
+          {/* Menu Management */}
           <Route
             path="/menu"
             element={
@@ -101,6 +104,7 @@ function App() {
             }
           />
 
+          {/* POS */}
           <Route
             path="/pos"
             element={
@@ -110,6 +114,7 @@ function App() {
             }
           />
 
+          {/* Orders */}
           <Route
             path="/orders"
             element={
@@ -119,6 +124,7 @@ function App() {
             }
           />
 
+          {/* Kitchen */}
           <Route
             path="/kitchen"
             element={
@@ -128,6 +134,7 @@ function App() {
             }
           />
 
+          {/* Tables */}
           <Route
             path="/tables"
             element={
@@ -137,6 +144,7 @@ function App() {
             }
           />
 
+          {/* Recipes */}
           <Route
             path="/recipes"
             element={
@@ -156,11 +164,8 @@ function App() {
             }
           />
 
-          <Route
-            path="*"
-            element={<Navigate to="/login" replace />}
-          />
-
+          {/* Unknown routes */}
+          <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       </AuthProvider>
     </BrowserRouter>

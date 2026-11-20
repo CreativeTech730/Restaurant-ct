@@ -178,3 +178,85 @@
     margin-top: 55px;
   }
 }
+
+
+/* Forgot Password Link */
+.forgot-password-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 2px;
+}
+
+.forgot-password-row a {
+  color: #176b45;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.forgot-password-row a:hover {
+  text-decoration: underline;
+}
+
+/* Secondary Button */
+.auth-secondary {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid #dce7df;
+  border-radius: 9px;
+  background: #f8fbf9;
+  color: #176b45;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.auth-secondary:hover {
+  background: #edf6f0;
+}
+
+/* Success Message */
+.auth-success {
+  background: #ecfdf3;
+  color: #176b45;
+  border: 1px solid #c6ead4;
+  padding: 11px;
+  border-radius: 8px;
+  font-size: 13px;
+  margin-bottom: 16px;
+}
+
+/* Forgot Password Page */
+.forgot-back-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.forgot-complete {
+  text-align: center;
+}
+
+.forgot-success-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 65px;
+  height: 65px;
+  margin: 0 auto 15px;
+  border-radius: 50%;
+  background: #e8f7ed;
+  color: #176b45;
+}
+
+.forgot-complete p {
+  color: #607368;
+  font-size: 14px;
+  margin-bottom: 20px;
+}
+
+.forgot-login-button {
+  display: block;
+  text-align: center;
+  text-decoration: none;
+}

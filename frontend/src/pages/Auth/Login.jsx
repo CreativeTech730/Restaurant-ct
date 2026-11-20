@@ -33,13 +33,18 @@ export default function Login() {
   return (
     <div className="auth-page">
       <div className="auth-brand">
-        <div className="brand-icon"><Utensils size={25} /></div>
+        <div className="brand-icon">
+          <Utensils size={25} />
+        </div>
         <span>Restaurant SaaS</span>
       </div>
 
       <div className="auth-card">
         <div className="auth-heading">
-          <div className="auth-symbol"><Utensils size={26} /></div>
+          <div className="auth-symbol">
+            <Utensils size={26} />
+          </div>
+
           <h1>Welcome back</h1>
           <p>Log in to manage your restaurant.</p>
         </div>
@@ -48,19 +53,40 @@ export default function Login() {
 
         <form onSubmit={handleSubmit}>
           <label>Email address</label>
-          <input type="email" value={email}
+
+          <input
+            type="email"
+            value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@example.com" required />
+            placeholder="you@example.com"
+            required
+          />
 
           <label>Password</label>
+
           <div className="password-field">
-            <input type={showPassword ? "text" : "password"}
+            <input
+              type={showPassword ? "text" : "password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter your password" required />
-            <button type="button" onClick={() => setShowPassword(!showPassword)}>
+              placeholder="Enter your password"
+              required
+            />
+
+            <button
+              type="button"
+              onClick={() => setShowPassword(!showPassword)}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+            >
               {showPassword ? <EyeOff size={19} /> : <Eye size={19} />}
             </button>
+          </div>
+
+          {/* Forgot Password Link */}
+          <div className="forgot-password-row">
+            <Link to="/forgot-password">
+              Forgot Password?
+            </Link>
           </div>
 
           <button className="auth-submit" disabled={loading}>
@@ -69,7 +95,8 @@ export default function Login() {
         </form>
 
         <p className="auth-footer">
-          Don't have an account? <Link to="/register">Create an account</Link>
+          Don't have an account?{" "}
+          <Link to="/register">Create an account</Link>
         </p>
       </div>
     </div>
