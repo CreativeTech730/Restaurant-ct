@@ -1,25 +1,41 @@
-const { Resend } = require("resend");
+const nodemailer = require("nodemailer");
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+const transporter = nodemailer.createTransport({
+  host: process.env.SMTP_HOST,
+  port: Number(process.env.SMTP_PORT || 587),
+  secure: false,
+  auth: {
+    user: process.env.SMTP_USER,
+    pass: process.env.SMTP_PASS,
+  },
+});
 
-const sendEmail = async ({ to, subject, html }) => {
+async function sendEmail({ to, subject, html }) {
   try {
-    const response = await resend.emails.send({
-      from: process.env.RESEND_FROM_EMAIL,
+    const info = await transporter.sendMail({
+      from: process.env.SMTP_FROM,
       to,
       subject,
       html,
     });
 
-    if (response.error) {
-      throw new Error(response.error.message);
-    }
+    console.log("-----------------------------------");
+    console.log("EMAIL SENT SUCCESSFULLY");
+    console.log("Message ID:", info.messageId);
+    console.log("Recipient:", info.accepted);
+    console.log("Rejected:", info.rejected);
+    console.log("SMTP Response:", info.response);
+    console.log("-----------------------------------");
 
-    return response;
+    return info;
   } catch (error) {
-    console.error("Resend email error:", error.message);
+    console.error("-----------------------------------");
+    console.error("EMAIL SENDING FAILED");
+    console.error("Error:", error.message);
+    console.error("-----------------------------------");
+
     throw error;
   }
-};
+}
 
 module.exports = { sendEmail };

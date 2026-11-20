@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowLeft,
@@ -29,6 +29,21 @@ export default function ForgotPassword() {
   const [success, setSuccess] = useState("");
   const [loading, setLoading] = useState(false);
 
+  // RESEND OTP STATES
+  const [resendLoading, setResendLoading] = useState(false);
+  const [resendCountdown, setResendCountdown] = useState(0);
+
+  // OTP RESEND COUNTDOWN
+  useEffect(() => {
+    if (step !== 2 || resendCountdown <= 0) return;
+
+    const timer = setTimeout(() => {
+      setResendCountdown((prev) => prev - 1);
+    }, 1000);
+
+    return () => clearTimeout(timer);
+  }, [step, resendCountdown]);
+
   // STEP 1: SEND OTP TO REGISTERED EMAIL
   const handleEmailSubmit = async (e) => {
     e.preventDefault();
@@ -45,6 +60,7 @@ export default function ForgotPassword() {
       if (response.data.success) {
         setStep(2);
         setOtp("");
+        setResendCountdown(30);
 
         setSuccess(
           "OTP has been sent to your registered email address."
@@ -57,6 +73,33 @@ export default function ForgotPassword() {
       );
     } finally {
       setLoading(false);
+    }
+  };
+
+  // RESEND OTP
+  const handleResendOTP = async () => {
+    setError("");
+    setSuccess("");
+    setResendLoading(true);
+
+    try {
+      const response = await api.post("/auth/check-reset-email", {
+        email: email.trim().toLowerCase()
+      });
+
+      if (response.data.success) {
+        setOtp("");
+        setResendCountdown(30);
+
+        setSuccess("A new OTP has been sent to your email.");
+      }
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+          "Unable to resend OTP. Please try again."
+      );
+    } finally {
+      setResendLoading(false);
     }
   };
 
@@ -140,6 +183,7 @@ export default function ForgotPassword() {
   const handleChangeEmail = () => {
     setStep(1);
     setOtp("");
+    setResendCountdown(0);
     setError("");
     setSuccess("");
   };
@@ -269,16 +313,30 @@ export default function ForgotPassword() {
             <button
               className="auth-submit"
               type="submit"
-              disabled={loading}
+              disabled={loading || resendLoading}
             >
               {loading ? "Verifying OTP..." : "Verify OTP"}
+            </button>
+
+            {/* RESEND OTP */}
+            <button
+              className="auth-secondary"
+              type="button"
+              onClick={handleResendOTP}
+              disabled={resendCountdown > 0 || resendLoading || loading}
+            >
+              {resendLoading
+                ? "Sending OTP..."
+                : resendCountdown > 0
+                ? `Resend OTP in ${resendCountdown}s`
+                : "Resend OTP"}
             </button>
 
             <button
               className="auth-secondary"
               type="button"
               onClick={handleChangeEmail}
-              disabled={loading}
+              disabled={loading || resendLoading}
             >
               Change Email
             </button>

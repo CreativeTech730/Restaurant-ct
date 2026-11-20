@@ -23,6 +23,7 @@
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.5.0",
     "mysql2": "^3.24.6",
+    "nodemailer": "^10.6.0",
     "razorpay": "^2.9.8",
     "resend": "^6.39.0"
   },

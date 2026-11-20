@@ -366,7 +366,7 @@ exports.checkResetEmail = async (req, res) => {
     const [insertResult] = await pool.execute(
       `INSERT INTO password_reset_otps
        (user_id, email, otp_hash, expires_at, attempts)
-       VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 5 MINUTE), 0)`,
+       VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE), 0)`,
       [user.id, user.email, otpHash]
     );
 
