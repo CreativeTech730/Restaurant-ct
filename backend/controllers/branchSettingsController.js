@@ -1,29 +1,36 @@
-const pool = require("../config/db");
+
+const { sql, getPool } = require("../config/sqlServer");
 
 async function getMembership(userId) {
-  const [rows] = await pool.execute(
-    `SELECT restaurant_id, role
-     FROM restaurant_memberships
-     WHERE user_id = ?
-       AND status = 'active'
-     ORDER BY restaurant_id ASC
-     LIMIT 1`,
-    [userId]
-  );
+  const pool = await getPool();
 
-  return rows[0] || null;
+  const result = await pool.request()
+    .input("userId", sql.BigInt, userId)
+    .query(`
+      SELECT TOP (1) restaurant_id, role
+      FROM restaurant_memberships
+      WHERE user_id = @userId
+        AND status = 'active'
+      ORDER BY restaurant_id ASC
+    `);
+
+  return result.recordset[0] || null;
 }
 
 async function findBranch(branchId, restaurantId) {
-  const [rows] = await pool.execute(
-    `SELECT id
-     FROM branches
-     WHERE id = ? AND restaurant_id = ?
-     LIMIT 1`,
-    [branchId, restaurantId]
-  );
+  const pool = await getPool();
 
-  return rows[0] || null;
+  const result = await pool.request()
+    .input("branchId", sql.BigInt, branchId)
+    .input("restaurantId", sql.BigInt, restaurantId)
+    .query(`
+      SELECT TOP (1) id
+      FROM branches
+      WHERE id = @branchId
+        AND restaurant_id = @restaurantId
+    `);
+
+  return result.recordset[0] || null;
 }
 
 // GET /api/branch-settings/:branchId
@@ -50,21 +57,25 @@ exports.getBranchSettings = async (req, res, next) => {
       });
     }
 
-    const [rows] = await pool.execute(
-      `SELECT
-         invoice_prefix,
-         receipt_footer,
-         opening_time,
-         closing_time,
-         allow_negative_stock,
-         is_online_order_enabled
-       FROM branch_settings
-       WHERE restaurant_id = ? AND branch_id = ?
-       LIMIT 1`,
-      [membership.restaurant_id, branch.id]
-    );
+    const pool = await getPool();
 
-    const settings = rows[0] || {
+    const result = await pool.request()
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .input("branchId", sql.BigInt, branch.id)
+      .query(`
+        SELECT TOP (1)
+          invoice_prefix,
+          receipt_footer,
+          opening_time,
+          closing_time,
+          allow_negative_stock,
+          is_online_order_enabled
+        FROM branch_settings
+        WHERE restaurant_id = @restaurantId
+          AND branch_id = @branchId
+      `);
+
+    const settings = result.recordset[0] || {
       invoice_prefix: "INV",
       receipt_footer: "",
       opening_time: null,
@@ -171,35 +182,72 @@ exports.updateBranchSettings = async (req, res, next) => {
       });
     }
 
-    await pool.execute(
-      `INSERT INTO branch_settings (
-        restaurant_id,
-        branch_id,
-        invoice_prefix,
-        receipt_footer,
-        opening_time,
-        closing_time,
-        allow_negative_stock,
-        is_online_order_enabled
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON DUPLICATE KEY UPDATE
-        invoice_prefix = VALUES(invoice_prefix),
-        receipt_footer = VALUES(receipt_footer),
-        opening_time = VALUES(opening_time),
-        closing_time = VALUES(closing_time),
-        allow_negative_stock = VALUES(allow_negative_stock),
-        is_online_order_enabled = VALUES(is_online_order_enabled)`,
-      [
-        membership.restaurant_id,
-        branch.id,
-        invoice_prefix.trim(),
-        receipt_footer || null,
-        opening_time || null,
-        closing_time || null,
-        allow_negative_stock ? 1 : 0,
-        is_online_order_enabled ? 1 : 0
-      ]
-    );
+    const pool = await getPool();
+    const transaction = new sql.Transaction(pool);
+
+    await transaction.begin();
+
+    try {
+      const request = new sql.Request(transaction);
+
+      request.input("restaurantId", sql.BigInt, membership.restaurant_id);
+      request.input("branchId", sql.BigInt, branch.id);
+      request.input("invoicePrefix", sql.NVarChar(20), invoice_prefix.trim());
+      request.input("receiptFooter", sql.NVarChar(sql.MAX), receipt_footer || null);
+      request.input("openingTime", sql.VarChar(8), opening_time || null);
+      request.input("closingTime", sql.VarChar(8), closing_time || null);
+      request.input("allowNegativeStock", sql.Bit, allow_negative_stock ? 1 : 0);
+      request.input("onlineEnabled", sql.Bit, is_online_order_enabled ? 1 : 0);
+
+      await request.query(`
+        IF EXISTS (
+          SELECT 1
+          FROM branch_settings WITH (UPDLOCK, HOLDLOCK)
+          WHERE restaurant_id = @restaurantId
+            AND branch_id = @branchId
+        )
+        BEGIN
+          UPDATE branch_settings
+          SET
+            invoice_prefix = @invoicePrefix,
+            receipt_footer = @receiptFooter,
+            opening_time = @openingTime,
+            closing_time = @closingTime,
+            allow_negative_stock = @allowNegativeStock,
+            is_online_order_enabled = @onlineEnabled
+          WHERE restaurant_id = @restaurantId
+            AND branch_id = @branchId;
+        END
+        ELSE
+        BEGIN
+          INSERT INTO branch_settings (
+            restaurant_id,
+            branch_id,
+            invoice_prefix,
+            receipt_footer,
+            opening_time,
+            closing_time,
+            allow_negative_stock,
+            is_online_order_enabled
+          )
+          VALUES (
+            @restaurantId,
+            @branchId,
+            @invoicePrefix,
+            @receiptFooter,
+            @openingTime,
+            @closingTime,
+            @allowNegativeStock,
+            @onlineEnabled
+          );
+        END
+      `);
+
+      await transaction.commit();
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
+    }
 
     return res.json({
       success: true,

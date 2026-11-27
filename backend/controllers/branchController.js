@@ -1,31 +1,32 @@
 
-const pool = require("../config/db");
+const { sql, getPool } = require("../config/sqlServer");
 
 // Find the logged-in user's active membership.
 // Respect the selected restaurant when x-restaurant-id is provided.
 async function getMembership(userId, requestedRestaurantId = null) {
+  const pool = await getPool();
+  const request = pool.request();
+
+  request.input("userId", sql.BigInt, userId);
+
   let query = `
-    SELECT restaurant_id, role
+    SELECT TOP (1) restaurant_id, role
     FROM restaurant_memberships
-    WHERE user_id = ?
+    WHERE user_id = @userId
       AND status = 'active'
   `;
 
-  const values = [userId];
-
   if (requestedRestaurantId) {
-    query += ` AND restaurant_id = ?`;
-    values.push(requestedRestaurantId);
+    request.input("restaurantId", sql.BigInt, requestedRestaurantId);
+    query += ` AND restaurant_id = @restaurantId`;
   }
 
-  query += ` ORDER BY restaurant_id ASC LIMIT 1`;
+  query += ` ORDER BY restaurant_id ASC`;
 
-  const [rows] = await pool.execute(query, values);
-
-  return rows[0] || null;
+  const result = await request.query(query);
+  return result.recordset[0] || null;
 }
 
-// Get selected restaurant membership.
 async function getRequestMembership(req) {
   const rawRestaurantId = req.headers["x-restaurant-id"];
 
@@ -56,17 +57,20 @@ exports.getBranches = async (req, res, next) => {
       });
     }
 
-    const [branches] = await pool.execute(
-      `SELECT *
-       FROM branches
-       WHERE restaurant_id = ?
-       ORDER BY id DESC`,
-      [membership.restaurant_id]
-    );
+    const pool = await getPool();
 
-    res.json({
+    const result = await pool.request()
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        SELECT *
+        FROM branches
+        WHERE restaurant_id = @restaurantId
+        ORDER BY id DESC
+      `);
+
+    return res.json({
       success: true,
-      branches
+      branches: result.recordset
     });
   } catch (error) {
     next(error);
@@ -109,36 +113,48 @@ exports.createBranch = async (req, res, next) => {
       });
     }
 
-    const [result] = await pool.execute(
-      `INSERT INTO branches (
-        restaurant_id,
-        branch_code,
-        branch_name,
-        address,
-        city,
-        state,
-        postal_code,
-        phone
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        membership.restaurant_id,
-        branch_code.trim(),
-        branch_name.trim(),
-        address || null,
-        city || null,
-        state || null,
-        postal_code || null,
-        phone || null
-      ]
-    );
+    const pool = await getPool();
 
-    res.status(201).json({
+    const result = await pool.request()
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .input("branchCode", sql.NVarChar(100), branch_code.trim())
+      .input("branchName", sql.NVarChar(150), branch_name.trim())
+      .input("address", sql.NVarChar(sql.MAX), address || null)
+      .input("city", sql.NVarChar(100), city || null)
+      .input("state", sql.NVarChar(100), state || null)
+      .input("postalCode", sql.NVarChar(30), postal_code || null)
+      .input("phone", sql.NVarChar(30), phone || null)
+      .query(`
+        INSERT INTO branches (
+          restaurant_id,
+          branch_code,
+          branch_name,
+          address,
+          city,
+          state,
+          postal_code,
+          phone
+        )
+        OUTPUT INSERTED.id
+        VALUES (
+          @restaurantId,
+          @branchCode,
+          @branchName,
+          @address,
+          @city,
+          @state,
+          @postalCode,
+          @phone
+        )
+      `);
+
+    return res.status(201).json({
       success: true,
       message: "Branch created successfully.",
-      branchId: result.insertId
+      branchId: result.recordset[0].id
     });
   } catch (error) {
-    if (error.code === "ER_DUP_ENTRY") {
+    if ([2601, 2627].includes(error.number)) {
       return res.status(409).json({
         success: false,
         message: "This branch code already exists in your restaurant."
@@ -196,59 +212,54 @@ exports.updateBranch = async (req, res, next) => {
       });
     }
 
-    if (
-      updates.branch_code !== undefined &&
-      !updates.branch_code
-    ) {
+    if (updates.branch_code !== undefined && !updates.branch_code) {
       return res.status(400).json({
         success: false,
         message: "Branch code is required."
       });
     }
 
-    if (
-      updates.branch_name !== undefined &&
-      !updates.branch_name
-    ) {
+    if (updates.branch_name !== undefined && !updates.branch_name) {
       return res.status(400).json({
         success: false,
         message: "Branch name is required."
       });
     }
 
+    const pool = await getPool();
+    const request = pool.request();
+
+    request.input("branchId", sql.BigInt, req.params.id);
+    request.input("restaurantId", sql.BigInt, membership.restaurant_id);
+
     const fields = Object.keys(updates);
 
-    const setClause = fields
-      .map((field) => `\`${field}\` = ?`)
-      .join(", ");
+    const setClause = fields.map((field, index) => {
+      request.input(`value${index}`, sql.NVarChar(sql.MAX), updates[field]);
+      return `[${field}] = @value${index}`;
+    }).join(", ");
 
-    const values = fields.map((field) => updates[field]);
+    const result = await request.query(`
+      UPDATE branches
+      SET ${setClause}
+      OUTPUT INSERTED.id
+      WHERE id = @branchId
+        AND restaurant_id = @restaurantId
+    `);
 
-    const [result] = await pool.execute(
-      `UPDATE branches
-       SET ${setClause}
-       WHERE id = ?
-         AND restaurant_id = ?`,
-      [
-        ...values,
-        req.params.id,
-        membership.restaurant_id
-      ]
-    );
-
-    if (result.affectedRows === 0) {
+    if (result.recordset.length === 0) {
       return res.status(404).json({
         success: false,
         message: "Branch not found or no changes were made."
       });
     }
 
-    res.json({
+    return res.json({
       success: true,
       message: "Branch updated successfully."
     });
   } catch (error) {
-    if (error.code === "ER_DUP_ENTRY") {
+    if ([2601, 2627].includes(error.number)) {
       return res.status(409).json({
         success: false,
         message: "This branch code already exists."
@@ -287,26 +298,28 @@ exports.updateBranchStatus = async (req, res, next) => {
       });
     }
 
-    const [result] = await pool.execute(
-      `UPDATE branches
-       SET is_active = ?
-       WHERE id = ?
-         AND restaurant_id = ?`,
-      [
-        is_active ? 1 : 0,
-        req.params.id,
-        membership.restaurant_id
-      ]
-    );
+    const pool = await getPool();
 
-    if (result.affectedRows === 0) {
+    const result = await pool.request()
+      .input("isActive", sql.Bit, is_active ? 1 : 0)
+      .input("branchId", sql.BigInt, req.params.id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        UPDATE branches
+        SET is_active = @isActive
+        OUTPUT INSERTED.id
+        WHERE id = @branchId
+          AND restaurant_id = @restaurantId
+      `);
+
+    if (result.recordset.length === 0) {
       return res.status(404).json({
         success: false,
         message: "Branch not found."
       });
     }
 
-    res.json({
+    return res.json({
       success: true,
       message: is_active
         ? "Branch activated successfully."

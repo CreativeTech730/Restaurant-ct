@@ -1,4 +1,5 @@
-const db = require("../config/db");
+
+const { sql, getPool } = require("../config/sqlServer");
 const crypto = require("crypto");
 
 const adminRoles = ["owner", "admin", "manager"];
@@ -8,16 +9,19 @@ const adminRoles = ["owner", "admin", "manager"];
 // ==========================================
 
 async function getMembership(userId) {
-  const [rows] = await db.execute(
-    `SELECT restaurant_id, branch_id, role
-     FROM restaurant_memberships
-     WHERE user_id = ? AND status = 'active'
-     ORDER BY id ASC
-     LIMIT 1`,
-    [userId]
-  );
+  const pool = await getPool();
 
-  return rows[0] || null;
+  const result = await pool.request()
+    .input("userId", sql.BigInt, userId)
+    .query(`
+      SELECT TOP (1) restaurant_id, branch_id, role
+      FROM restaurant_memberships
+      WHERE user_id = @userId
+        AND status = 'active'
+      ORDER BY id ASC
+    `);
+
+  return result.recordset[0] || null;
 }
 
 function hasAdminAccess(membership) {
@@ -45,7 +49,6 @@ function money(value) {
 function generatePurchaseNumber() {
   const date = new Date().toISOString().slice(0, 10).replace(/-/g, "");
   const random = crypto.randomBytes(4).toString("hex").toUpperCase();
-
   return `PUR-${date}-${random}`;
 }
 
@@ -56,14 +59,23 @@ async function getBranch(membership, requestedBranchId) {
     return null;
   }
 
-  const [branches] = await db.execute(
-    `SELECT id
-     FROM branches
-     WHERE id = ? AND restaurant_id = ?`,
-    [branchId, membership.restaurant_id]
-  );
+  const pool = await getPool();
 
-  return branches[0] || null;
+  const result = await pool.request()
+    .input("branchId", sql.BigInt, branchId)
+    .input("restaurantId", sql.BigInt, membership.restaurant_id)
+    .query(`
+      SELECT TOP (1) id
+      FROM branches
+      WHERE id = @branchId
+        AND restaurant_id = @restaurantId
+    `);
+
+  return result.recordset[0] || null;
+}
+
+function branchCondition(membership) {
+  return membership.branch_id == null;
 }
 
 // ==========================================
@@ -91,8 +103,13 @@ exports.getPurchases = async (req, res) => {
       });
     }
 
-    const [purchases] = await db.execute(
-      `SELECT
+    const pool = await getPool();
+
+    const result = await pool.request()
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .input("branchId", sql.BigInt, branch.id)
+      .query(`
+        SELECT
           p.id,
           p.purchase_number,
           p.supplier_invoice_number,
@@ -109,20 +126,19 @@ exports.getPurchases = async (req, res) => {
           p.created_at,
           s.supplier_name,
           s.phone AS supplier_phone
-       FROM purchases p
-       INNER JOIN suppliers s
-         ON s.id = p.supplier_id
-        AND s.restaurant_id = p.restaurant_id
-       WHERE p.restaurant_id = ?
-         AND p.branch_id = ?
-       ORDER BY p.id DESC`,
-      [membership.restaurant_id, branch.id]
-    );
+        FROM purchases p
+        INNER JOIN suppliers s
+          ON s.id = p.supplier_id
+          AND s.restaurant_id = p.restaurant_id
+        WHERE p.restaurant_id = @restaurantId
+          AND p.branch_id = @branchId
+        ORDER BY p.id DESC
+      `);
 
     return res.json({
       success: true,
-      count: purchases.length,
-      purchases
+      count: result.recordset.length,
+      purchases: result.recordset
     });
   } catch (error) {
     console.error("Get purchases error:", error);
@@ -150,73 +166,84 @@ exports.getPurchaseById = async (req, res) => {
       });
     }
 
-    const [purchases] = await db.execute(
-      `SELECT
-          p.*,
-          s.supplier_name,
-          s.contact_person,
-          s.phone AS supplier_phone,
-          s.email AS supplier_email,
-          s.gst_number,
-          s.address AS supplier_address
-       FROM purchases p
-       INNER JOIN suppliers s
-         ON s.id = p.supplier_id
-        AND s.restaurant_id = p.restaurant_id
-       WHERE p.id = ?
-         AND p.restaurant_id = ?
-         AND (? IS NULL OR p.branch_id = ?)
-       LIMIT 1`,
-      [
-        req.params.id,
-        membership.restaurant_id,
-        membership.branch_id,
-        membership.branch_id
-      ]
-    );
+    if (!validId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid purchase ID."
+      });
+    }
 
-    if (!purchases.length) {
+    const pool = await getPool();
+
+    const request = pool.request()
+      .input("id", sql.BigInt, req.params.id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id);
+
+    let branchFilter = "";
+
+    if (!branchCondition(membership)) {
+      request.input("branchId", sql.BigInt, membership.branch_id);
+      branchFilter = "AND p.branch_id = @branchId";
+    }
+
+    const purchaseResult = await request.query(`
+      SELECT TOP (1)
+        p.*,
+        s.supplier_name,
+        s.contact_person,
+        s.phone AS supplier_phone,
+        s.email AS supplier_email,
+        s.gst_number,
+        s.address AS supplier_address
+      FROM purchases p
+      INNER JOIN suppliers s
+        ON s.id = p.supplier_id
+        AND s.restaurant_id = p.restaurant_id
+      WHERE p.id = @id
+        AND p.restaurant_id = @restaurantId
+        ${branchFilter}
+    `);
+
+    if (!purchaseResult.recordset.length) {
       return res.status(404).json({
         success: false,
         message: "Purchase not found."
       });
     }
 
-    const purchase = purchases[0];
+    const purchase = purchaseResult.recordset[0];
 
-    const [items] = await db.execute(
-      `SELECT *
-       FROM purchase_items
-       WHERE purchase_id = ?
-         AND restaurant_id = ?
-         AND branch_id = ?
-       ORDER BY id ASC`,
-      [
-        purchase.id,
-        membership.restaurant_id,
-        purchase.branch_id
-      ]
-    );
+    const itemsResult = await pool.request()
+      .input("purchaseId", sql.BigInt, purchase.id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .input("branchId", sql.BigInt, purchase.branch_id)
+      .query(`
+        SELECT *
+        FROM purchase_items
+        WHERE purchase_id = @purchaseId
+          AND restaurant_id = @restaurantId
+          AND branch_id = @branchId
+        ORDER BY id ASC
+      `);
 
-    const [payments] = await db.execute(
-      `SELECT *
-       FROM purchase_payments
-       WHERE purchase_id = ?
-         AND restaurant_id = ?
-         AND branch_id = ?
-       ORDER BY id DESC`,
-      [
-        purchase.id,
-        membership.restaurant_id,
-        purchase.branch_id
-      ]
-    );
+    const paymentsResult = await pool.request()
+      .input("purchaseId", sql.BigInt, purchase.id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .input("branchId", sql.BigInt, purchase.branch_id)
+      .query(`
+        SELECT *
+        FROM purchase_payments
+        WHERE purchase_id = @purchaseId
+          AND restaurant_id = @restaurantId
+          AND branch_id = @branchId
+        ORDER BY id DESC
+      `);
 
     return res.json({
       success: true,
       purchase,
-      items,
-      payments
+      items: itemsResult.recordset,
+      payments: paymentsResult.recordset
     });
   } catch (error) {
     console.error("Get purchase details error:", error);
@@ -234,7 +261,7 @@ exports.getPurchaseById = async (req, res) => {
 // ==========================================
 
 exports.createPurchase = async (req, res) => {
-  let connection;
+  let transaction;
 
   try {
     const membership = await getMembership(req.user.userId);
@@ -324,22 +351,24 @@ exports.createPurchase = async (req, res) => {
       });
     }
 
-    connection = await db.getConnection();
-    await connection.beginTransaction();
+    const pool = await getPool();
 
-    // Verify supplier belongs to this restaurant.
-    const [suppliers] = await connection.execute(
-      `SELECT id
-       FROM suppliers
-       WHERE id = ?
-         AND restaurant_id = ?
-         AND is_active = 1
-       FOR UPDATE`,
-      [supplier_id, membership.restaurant_id]
-    );
+    transaction = new sql.Transaction(pool);
+    await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
 
-    if (!suppliers.length) {
-      await connection.rollback();
+    const supplierResult = await new sql.Request(transaction)
+      .input("supplierId", sql.BigInt, supplier_id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        SELECT TOP (1) id
+        FROM suppliers WITH (UPDLOCK, HOLDLOCK)
+        WHERE id = @supplierId
+          AND restaurant_id = @restaurantId
+          AND is_active = 1
+      `);
+
+    if (!supplierResult.recordset.length) {
+      await transaction.rollback();
 
       return res.status(400).json({
         success: false,
@@ -353,7 +382,6 @@ exports.createPurchase = async (req, res) => {
 
     const preparedItems = [];
 
-    // Validate items and calculate totals.
     for (const item of items) {
       if (
         !item ||
@@ -363,7 +391,7 @@ exports.createPurchase = async (req, res) => {
         !validNumber(item.gst_rate ?? 0) ||
         !validNumber(item.discount_amount ?? 0)
       ) {
-        await connection.rollback();
+        await transaction.rollback();
 
         return res.status(400).json({
           success: false,
@@ -382,7 +410,7 @@ exports.createPurchase = async (req, res) => {
         gstRate > 100 ||
         itemDiscount > money(quantity * unitCost)
       ) {
-        await connection.rollback();
+        await transaction.rollback();
 
         return res.status(400).json({
           success: false,
@@ -390,18 +418,19 @@ exports.createPurchase = async (req, res) => {
         });
       }
 
-      const [inventoryItems] = await connection.execute(
-        `SELECT id, item_name, unit
-         FROM inventory_items
-         WHERE id = ?
-           AND restaurant_id = ?
-           AND is_active = 1
-         FOR UPDATE`,
-        [item.inventory_item_id, membership.restaurant_id]
-      );
+      const inventoryResult = await new sql.Request(transaction)
+        .input("itemId", sql.BigInt, item.inventory_item_id)
+        .input("restaurantId", sql.BigInt, membership.restaurant_id)
+        .query(`
+          SELECT TOP (1) id, item_name, unit
+          FROM inventory_items WITH (UPDLOCK, HOLDLOCK)
+          WHERE id = @itemId
+            AND restaurant_id = @restaurantId
+            AND is_active = 1
+        `);
 
-      if (!inventoryItems.length) {
-        await connection.rollback();
+      if (!inventoryResult.recordset.length) {
+        await transaction.rollback();
 
         return res.status(400).json({
           success: false,
@@ -409,7 +438,7 @@ exports.createPurchase = async (req, res) => {
         });
       }
 
-      const inventoryItem = inventoryItems[0];
+      const inventoryItem = inventoryResult.recordset[0];
 
       const grossAmount = money(quantity * unitCost);
       const taxableAmount = money(grossAmount - itemDiscount);
@@ -437,7 +466,7 @@ exports.createPurchase = async (req, res) => {
     const purchaseDiscount = money(discount_amount);
 
     if (purchaseDiscount > money(subtotal - totalDiscount)) {
-      await connection.rollback();
+      await transaction.rollback();
 
       return res.status(400).json({
         success: false,
@@ -449,11 +478,32 @@ exports.createPurchase = async (req, res) => {
       subtotal - totalDiscount - purchaseDiscount + totalTax
     );
 
-    // Generate purchase number ONCE.
     const purchaseNumber = generatePurchaseNumber();
 
-    const [result] = await connection.execute(
-      `INSERT INTO purchases (
+    const purchaseResult = await new sql.Request(transaction)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .input("branchId", sql.BigInt, branch.id)
+      .input("supplierId", sql.BigInt, supplier_id)
+      .input("purchaseNumber", sql.NVarChar(60), purchaseNumber)
+      .input(
+        "invoiceNumber",
+        sql.NVarChar(100),
+        supplier_invoice_number || null
+      )
+      .input("purchaseDate", sql.Date, date)
+      .input("subtotal", sql.Decimal(18, 2), subtotal)
+      .input(
+        "discount",
+        sql.Decimal(18, 2),
+        money(totalDiscount + purchaseDiscount)
+      )
+      .input("tax", sql.Decimal(18, 2), totalTax)
+      .input("grandTotal", sql.Decimal(18, 2), grandTotal)
+      .input("balance", sql.Decimal(18, 2), grandTotal)
+      .input("notes", sql.NVarChar(5000), notes || null)
+      .input("userId", sql.BigInt, req.user.userId)
+      .query(`
+        INSERT INTO purchases (
           restaurant_id,
           branch_id,
           supplier_id,
@@ -470,31 +520,47 @@ exports.createPurchase = async (req, res) => {
           balance_due,
           notes,
           created_by_user_id
-       ) VALUES (?, ?, ?, ?, ?, ?, 'DRAFT', 'UNPAID',
-                 ?, ?, ?, ?, 0, ?, ?, ?)`,
-      [
-        membership.restaurant_id,
-        branch.id,
-        supplier_id,
-        purchaseNumber,
-        supplier_invoice_number || null,
-        date,
-        subtotal,
-        money(totalDiscount + purchaseDiscount),
-        totalTax,
-        grandTotal,
-        grandTotal,
-        notes || null,
-        req.user.userId
-      ]
-    );
+        )
+        OUTPUT INSERTED.id
+        VALUES (
+          @restaurantId,
+          @branchId,
+          @supplierId,
+          @purchaseNumber,
+          @invoiceNumber,
+          @purchaseDate,
+          'DRAFT',
+          'UNPAID',
+          @subtotal,
+          @discount,
+          @tax,
+          @grandTotal,
+          0,
+          @balance,
+          @notes,
+          @userId
+        )
+      `);
 
-    const purchaseId = result.insertId;
+    const purchaseId = purchaseResult.recordset[0].id;
 
-    // Insert purchase items.
     for (const item of preparedItems) {
-      await connection.execute(
-        `INSERT INTO purchase_items (
+      await new sql.Request(transaction)
+        .input("restaurantId", sql.BigInt, membership.restaurant_id)
+        .input("branchId", sql.BigInt, branch.id)
+        .input("purchaseId", sql.BigInt, purchaseId)
+        .input("itemId", sql.BigInt, item.inventory_item_id)
+        .input("itemName", sql.NVarChar(150), item.item_name)
+        .input("quantity", sql.Decimal(18, 3), item.quantity)
+        .input("unit", sql.NVarChar(30), item.unit)
+        .input("unitCost", sql.Decimal(18, 2), item.unit_cost)
+        .input("gstRate", sql.Decimal(8, 2), item.gst_rate)
+        .input("discount", sql.Decimal(18, 2), item.discount_amount)
+        .input("taxable", sql.Decimal(18, 2), item.taxable_amount)
+        .input("tax", sql.Decimal(18, 2), item.tax_amount)
+        .input("lineTotal", sql.Decimal(18, 2), item.line_total)
+        .query(`
+          INSERT INTO purchase_items (
             restaurant_id,
             branch_id,
             purchase_id,
@@ -508,26 +574,26 @@ exports.createPurchase = async (req, res) => {
             taxable_amount,
             tax_amount,
             line_total
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          membership.restaurant_id,
-          branch.id,
-          purchaseId,
-          item.inventory_item_id,
-          item.item_name,
-          item.quantity,
-          item.unit,
-          item.unit_cost,
-          item.gst_rate,
-          item.discount_amount,
-          item.taxable_amount,
-          item.tax_amount,
-          item.line_total
-        ]
-      );
+          )
+          VALUES (
+            @restaurantId,
+            @branchId,
+            @purchaseId,
+            @itemId,
+            @itemName,
+            @quantity,
+            @unit,
+            @unitCost,
+            @gstRate,
+            @discount,
+            @taxable,
+            @tax,
+            @lineTotal
+          )
+        `);
     }
 
-    await connection.commit();
+    await transaction.commit();
 
     return res.status(201).json({
       success: true,
@@ -541,8 +607,10 @@ exports.createPurchase = async (req, res) => {
       status: "DRAFT"
     });
   } catch (error) {
-    if (connection) {
-      await connection.rollback();
+    if (transaction) {
+      try {
+        await transaction.rollback();
+      } catch (_) {}
     }
 
     console.error("Create purchase error:", error);
@@ -551,8 +619,6 @@ exports.createPurchase = async (req, res) => {
       success: false,
       message: "Unable to create purchase."
     });
-  } finally {
-    if (connection) connection.release();
   }
 };
 
@@ -562,7 +628,7 @@ exports.createPurchase = async (req, res) => {
 // ==========================================
 
 exports.receivePurchase = async (req, res) => {
-  let connection;
+  let transaction;
 
   try {
     const membership = await getMembership(req.user.userId);
@@ -574,27 +640,39 @@ exports.receivePurchase = async (req, res) => {
       });
     }
 
-    connection = await db.getConnection();
-    await connection.beginTransaction();
+    if (!validId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid purchase ID."
+      });
+    }
 
-    // Lock purchase to prevent duplicate receiving.
-    const [purchases] = await connection.execute(
-      `SELECT *
-       FROM purchases
-       WHERE id = ?
-         AND restaurant_id = ?
-         AND (? IS NULL OR branch_id = ?)
-       FOR UPDATE`,
-      [
-        req.params.id,
-        membership.restaurant_id,
-        membership.branch_id,
-        membership.branch_id
-      ]
-    );
+    const pool = await getPool();
 
-    if (!purchases.length) {
-      await connection.rollback();
+    transaction = new sql.Transaction(pool);
+    await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
+
+    const purchaseRequest = new sql.Request(transaction)
+      .input("id", sql.BigInt, req.params.id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id);
+
+    let branchFilter = "";
+
+    if (!branchCondition(membership)) {
+      purchaseRequest.input("branchId", sql.BigInt, membership.branch_id);
+      branchFilter = "AND branch_id = @branchId";
+    }
+
+    const purchaseResult = await purchaseRequest.query(`
+      SELECT TOP (1) *
+      FROM purchases WITH (UPDLOCK, HOLDLOCK)
+      WHERE id = @id
+        AND restaurant_id = @restaurantId
+        ${branchFilter}
+    `);
+
+    if (!purchaseResult.recordset.length) {
+      await transaction.rollback();
 
       return res.status(404).json({
         success: false,
@@ -602,10 +680,10 @@ exports.receivePurchase = async (req, res) => {
       });
     }
 
-    const purchase = purchases[0];
+    const purchase = purchaseResult.recordset[0];
 
     if (purchase.status !== "DRAFT") {
-      await connection.rollback();
+      await transaction.rollback();
 
       return res.status(400).json({
         success: false,
@@ -613,22 +691,23 @@ exports.receivePurchase = async (req, res) => {
       });
     }
 
-    const [items] = await connection.execute(
-      `SELECT *
-       FROM purchase_items
-       WHERE purchase_id = ?
-         AND restaurant_id = ?
-         AND branch_id = ?
-       FOR UPDATE`,
-      [
-        purchase.id,
-        membership.restaurant_id,
-        purchase.branch_id
-      ]
-    );
+    const itemsResult = await new sql.Request(transaction)
+      .input("purchaseId", sql.BigInt, purchase.id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .input("branchId", sql.BigInt, purchase.branch_id)
+      .query(`
+        SELECT *
+        FROM purchase_items WITH (UPDLOCK, HOLDLOCK)
+        WHERE purchase_id = @purchaseId
+          AND restaurant_id = @restaurantId
+          AND branch_id = @branchId
+        ORDER BY id ASC
+      `);
+
+    const items = itemsResult.recordset;
 
     if (!items.length) {
-      await connection.rollback();
+      await transaction.rollback();
 
       return res.status(400).json({
         success: false,
@@ -636,80 +715,89 @@ exports.receivePurchase = async (req, res) => {
       });
     }
 
-    // Update stock for each purchase item.
     for (const item of items) {
-      const [inventoryItems] = await connection.execute(
-        `SELECT id, minimum_stock
-         FROM inventory_items
-         WHERE id = ?
-           AND restaurant_id = ?
-           AND is_active = 1
-         FOR UPDATE`,
-        [item.inventory_item_id, membership.restaurant_id]
-      );
+      const inventoryResult = await new sql.Request(transaction)
+        .input("itemId", sql.BigInt, item.inventory_item_id)
+        .input("restaurantId", sql.BigInt, membership.restaurant_id)
+        .query(`
+          SELECT TOP (1) id, minimum_stock
+          FROM inventory_items WITH (UPDLOCK, HOLDLOCK)
+          WHERE id = @itemId
+            AND restaurant_id = @restaurantId
+            AND is_active = 1
+        `);
 
-      if (!inventoryItems.length) {
+      if (!inventoryResult.recordset.length) {
         throw new Error(
           `Inventory item ${item.inventory_item_id} is unavailable.`
         );
       }
 
-      const [stockRows] = await connection.execute(
-        `SELECT *
-         FROM branch_inventory
-         WHERE restaurant_id = ?
-           AND branch_id = ?
-           AND inventory_item_id = ?
-         FOR UPDATE`,
-        [
-          membership.restaurant_id,
-          purchase.branch_id,
-          item.inventory_item_id
-        ]
-      );
+      const inventoryItem = inventoryResult.recordset[0];
+
+      const stockResult = await new sql.Request(transaction)
+        .input("restaurantId", sql.BigInt, membership.restaurant_id)
+        .input("branchId", sql.BigInt, purchase.branch_id)
+        .input("itemId", sql.BigInt, item.inventory_item_id)
+        .query(`
+          SELECT TOP (1) *
+          FROM branch_inventory WITH (UPDLOCK, HOLDLOCK)
+          WHERE restaurant_id = @restaurantId
+            AND branch_id = @branchId
+            AND inventory_item_id = @itemId
+        `);
 
       let quantityBefore = 0;
       let averageCostBefore = 0;
+      let stockId = null;
 
-      if (stockRows.length) {
-        quantityBefore = Number(stockRows[0].current_quantity);
-        averageCostBefore = Number(stockRows[0].average_cost);
+      if (stockResult.recordset.length) {
+        const stock = stockResult.recordset[0];
+        stockId = stock.id;
+        quantityBefore = Number(stock.current_quantity || 0);
+        averageCostBefore = Number(stock.average_cost || 0);
       }
 
       const quantityAdded = Number(item.quantity);
-
       const quantityAfter = Number(
         (quantityBefore + quantityAdded).toFixed(3)
       );
 
-      // Calculate weighted average purchase cost.
-      const newAverageCost = money(
-        (
-          quantityBefore * averageCostBefore +
-          quantityAdded * Number(item.unit_cost)
-        ) / quantityAfter
-      );
+      const newAverageCost = quantityAfter > 0
+        ? money(
+            (
+              quantityBefore * averageCostBefore +
+              quantityAdded * Number(item.unit_cost)
+            ) / quantityAfter
+          )
+        : Number(item.unit_cost);
 
-      if (stockRows.length) {
-        await connection.execute(
-          `UPDATE branch_inventory
-           SET current_quantity = ?,
-               average_cost = ?,
-               is_active = 1
-           WHERE id = ?
-             AND restaurant_id = ?
-             AND branch_id = ?`,
-          [
-            quantityAfter,
-            newAverageCost,
-            stockRows[0].id,
-            membership.restaurant_id,
-            purchase.branch_id
-          ]
-        );
+      if (stockId !== null) {
+        await new sql.Request(transaction)
+          .input("id", sql.BigInt, stockId)
+          .input("restaurantId", sql.BigInt, membership.restaurant_id)
+          .input("branchId", sql.BigInt, purchase.branch_id)
+          .input("quantity", sql.Decimal(18, 3), quantityAfter)
+          .input("averageCost", sql.Decimal(18, 2), newAverageCost)
+          .query(`
+            UPDATE branch_inventory
+            SET current_quantity = @quantity,
+                average_cost = @averageCost,
+                is_active = 1
+            WHERE id = @id
+              AND restaurant_id = @restaurantId
+              AND branch_id = @branchId
+          `);
       } else {
-        await connection.execute(
-          `INSERT INTO branch_inventory (
+        await new sql.Request(transaction)
+          .input("restaurantId", sql.BigInt, membership.restaurant_id)
+          .input("branchId", sql.BigInt, purchase.branch_id)
+          .input("itemId", sql.BigInt, item.inventory_item_id)
+          .input("quantity", sql.Decimal(18, 3), quantityAfter)
+          .input("reorderLevel", sql.Decimal(18, 3), inventoryItem.minimum_stock)
+          .input("averageCost", sql.Decimal(18, 2), newAverageCost)
+          .query(`
+            INSERT INTO branch_inventory (
               restaurant_id,
               branch_id,
               inventory_item_id,
@@ -717,21 +805,36 @@ exports.receivePurchase = async (req, res) => {
               reorder_level,
               average_cost,
               is_active
-           ) VALUES (?, ?, ?, ?, ?, ?, 1)`,
-          [
-            membership.restaurant_id,
-            purchase.branch_id,
-            item.inventory_item_id,
-            quantityAfter,
-            inventoryItems[0].minimum_stock,
-            newAverageCost
-          ]
-        );
+            )
+            VALUES (
+              @restaurantId,
+              @branchId,
+              @itemId,
+              @quantity,
+              @reorderLevel,
+              @averageCost,
+              1
+            )
+          `);
       }
 
-      // Record stock transaction.
-      await connection.execute(
-        `INSERT INTO stock_transactions (
+      await new sql.Request(transaction)
+        .input("restaurantId", sql.BigInt, membership.restaurant_id)
+        .input("branchId", sql.BigInt, purchase.branch_id)
+        .input("itemId", sql.BigInt, item.inventory_item_id)
+        .input("quantity", sql.Decimal(18, 3), quantityAdded)
+        .input("before", sql.Decimal(18, 3), quantityBefore)
+        .input("after", sql.Decimal(18, 3), quantityAfter)
+        .input("unitCost", sql.Decimal(18, 2), item.unit_cost)
+        .input("purchaseId", sql.BigInt, purchase.id)
+        .input(
+          "notes",
+          sql.NVarChar(500),
+          `Purchase received: ${purchase.purchase_number}`
+        )
+        .input("userId", sql.BigInt, req.user.userId)
+        .query(`
+          INSERT INTO stock_transactions (
             restaurant_id,
             branch_id,
             inventory_item_id,
@@ -744,46 +847,48 @@ exports.receivePurchase = async (req, res) => {
             reference_id,
             notes,
             created_by_user_id
-         ) VALUES (?, ?, ?, 'PURCHASE', ?, ?, ?, ?, 'PURCHASE', ?, ?, ?)`,
-        [
-          membership.restaurant_id,
-          purchase.branch_id,
-          item.inventory_item_id,
-          quantityAdded,
-          quantityBefore,
-          quantityAfter,
-          item.unit_cost,
-          purchase.id,
-          `Purchase received: ${purchase.purchase_number}`,
-          req.user.userId
-        ]
-      );
+          )
+          VALUES (
+            @restaurantId,
+            @branchId,
+            @itemId,
+            'PURCHASE',
+            @quantity,
+            @before,
+            @after,
+            @unitCost,
+            'PURCHASE',
+            @purchaseId,
+            @notes,
+            @userId
+          )
+        `);
 
-      // Update inventory item's default purchase price.
-      await connection.execute(
-        `UPDATE inventory_items
-         SET purchase_price = ?
-         WHERE id = ? AND restaurant_id = ?`,
-        [
-          item.unit_cost,
-          item.inventory_item_id,
-          membership.restaurant_id
-        ]
-      );
+      await new sql.Request(transaction)
+        .input("unitCost", sql.Decimal(18, 2), item.unit_cost)
+        .input("itemId", sql.BigInt, item.inventory_item_id)
+        .input("restaurantId", sql.BigInt, membership.restaurant_id)
+        .query(`
+          UPDATE inventory_items
+          SET purchase_price = @unitCost
+          WHERE id = @itemId
+            AND restaurant_id = @restaurantId
+        `);
     }
 
-    // Mark purchase as received.
-    await connection.execute(
-      `UPDATE purchases
-       SET status = 'RECEIVED',
-           received_at = NOW()
-       WHERE id = ?
-         AND restaurant_id = ?
-         AND status = 'DRAFT'`,
-      [purchase.id, membership.restaurant_id]
-    );
+    await new sql.Request(transaction)
+      .input("id", sql.BigInt, purchase.id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        UPDATE purchases
+        SET status = 'RECEIVED',
+            received_at = SYSDATETIME()
+        WHERE id = @id
+          AND restaurant_id = @restaurantId
+          AND status = 'DRAFT'
+      `);
 
-    await connection.commit();
+    await transaction.commit();
 
     return res.json({
       success: true,
@@ -792,8 +897,10 @@ exports.receivePurchase = async (req, res) => {
       status: "RECEIVED"
     });
   } catch (error) {
-    if (connection) {
-      await connection.rollback();
+    if (transaction) {
+      try {
+        await transaction.rollback();
+      } catch (_) {}
     }
 
     console.error("Receive purchase error:", error);
@@ -802,8 +909,6 @@ exports.receivePurchase = async (req, res) => {
       success: false,
       message: "Unable to receive purchase. No stock changes were committed."
     });
-  } finally {
-    if (connection) connection.release();
   }
 };
 
@@ -813,7 +918,7 @@ exports.receivePurchase = async (req, res) => {
 // ==========================================
 
 exports.addPurchasePayment = async (req, res) => {
-  let connection;
+  let transaction;
 
   try {
     const membership = await getMembership(req.user.userId);
@@ -822,6 +927,13 @@ exports.addPurchasePayment = async (req, res) => {
       return res.status(403).json({
         success: false,
         message: "You do not have permission to record payments."
+      });
+    }
+
+    if (!validId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid purchase ID."
       });
     }
 
@@ -879,27 +991,32 @@ exports.addPurchasePayment = async (req, res) => {
     }
 
     const paymentAmount = money(amount);
+    const pool = await getPool();
 
-    connection = await db.getConnection();
-    await connection.beginTransaction();
+    transaction = new sql.Transaction(pool);
+    await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
 
-    const [purchases] = await connection.execute(
-      `SELECT *
-       FROM purchases
-       WHERE id = ?
-         AND restaurant_id = ?
-         AND (? IS NULL OR branch_id = ?)
-       FOR UPDATE`,
-      [
-        req.params.id,
-        membership.restaurant_id,
-        membership.branch_id,
-        membership.branch_id
-      ]
-    );
+    const purchaseRequest = new sql.Request(transaction)
+      .input("id", sql.BigInt, req.params.id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id);
 
-    if (!purchases.length) {
-      await connection.rollback();
+    let branchFilter = "";
+
+    if (!branchCondition(membership)) {
+      purchaseRequest.input("branchId", sql.BigInt, membership.branch_id);
+      branchFilter = "AND branch_id = @branchId";
+    }
+
+    const purchaseResult = await purchaseRequest.query(`
+      SELECT TOP (1) *
+      FROM purchases WITH (UPDLOCK, HOLDLOCK)
+      WHERE id = @id
+        AND restaurant_id = @restaurantId
+        ${branchFilter}
+    `);
+
+    if (!purchaseResult.recordset.length) {
+      await transaction.rollback();
 
       return res.status(404).json({
         success: false,
@@ -907,10 +1024,10 @@ exports.addPurchasePayment = async (req, res) => {
       });
     }
 
-    const purchase = purchases[0];
+    const purchase = purchaseResult.recordset[0];
 
     if (purchase.status !== "RECEIVED") {
-      await connection.rollback();
+      await transaction.rollback();
 
       return res.status(400).json({
         success: false,
@@ -921,7 +1038,7 @@ exports.addPurchasePayment = async (req, res) => {
     const balanceDue = Number(purchase.balance_due);
 
     if (paymentAmount > balanceDue) {
-      await connection.rollback();
+      await transaction.rollback();
 
       return res.status(400).json({
         success: false,
@@ -937,15 +1054,28 @@ exports.addPurchasePayment = async (req, res) => {
       Number(purchase.grand_total) - newAmountPaid
     );
 
-    const paymentStatus =
-      newBalance <= 0
-        ? "PAID"
-        : newAmountPaid > 0
-          ? "PARTIAL"
-          : "UNPAID";
+    const paymentStatus = newBalance <= 0
+      ? "PAID"
+      : newAmountPaid > 0
+        ? "PARTIAL"
+        : "UNPAID";
 
-    await connection.execute(
-      `INSERT INTO purchase_payments (
+    await new sql.Request(transaction)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .input("branchId", sql.BigInt, purchase.branch_id)
+      .input("purchaseId", sql.BigInt, purchase.id)
+      .input("method", sql.NVarChar(30), payment_method)
+      .input("amount", sql.Decimal(18, 2), paymentAmount)
+      .input("paymentDate", sql.DateTime2, payment_date || new Date())
+      .input(
+        "reference",
+        sql.NVarChar(150),
+        transaction_reference || null
+      )
+      .input("notes", sql.NVarChar(5000), payment_notes || null)
+      .input("userId", sql.BigInt, req.user.userId)
+      .query(`
+        INSERT INTO purchase_payments (
           restaurant_id,
           branch_id,
           purchase_id,
@@ -955,37 +1085,36 @@ exports.addPurchasePayment = async (req, res) => {
           transaction_reference,
           payment_notes,
           received_by_user_id
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        membership.restaurant_id,
-        purchase.branch_id,
-        purchase.id,
-        payment_method,
-        paymentAmount,
-        payment_date || new Date(),
-        transaction_reference || null,
-        payment_notes || null,
-        req.user.userId
-      ]
-    );
+        )
+        VALUES (
+          @restaurantId,
+          @branchId,
+          @purchaseId,
+          @method,
+          @amount,
+          @paymentDate,
+          @reference,
+          @notes,
+          @userId
+        )
+      `);
 
-    await connection.execute(
-      `UPDATE purchases
-       SET amount_paid = ?,
-           balance_due = ?,
-           payment_status = ?
-       WHERE id = ?
-         AND restaurant_id = ?`,
-      [
-        newAmountPaid,
-        newBalance,
-        paymentStatus,
-        purchase.id,
-        membership.restaurant_id
-      ]
-    );
+    await new sql.Request(transaction)
+      .input("amountPaid", sql.Decimal(18, 2), newAmountPaid)
+      .input("balance", sql.Decimal(18, 2), newBalance)
+      .input("paymentStatus", sql.NVarChar(30), paymentStatus)
+      .input("purchaseId", sql.BigInt, purchase.id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        UPDATE purchases
+        SET amount_paid = @amountPaid,
+            balance_due = @balance,
+            payment_status = @paymentStatus
+        WHERE id = @purchaseId
+          AND restaurant_id = @restaurantId
+      `);
 
-    await connection.commit();
+    await transaction.commit();
 
     return res.json({
       success: true,
@@ -995,8 +1124,10 @@ exports.addPurchasePayment = async (req, res) => {
       payment_status: paymentStatus
     });
   } catch (error) {
-    if (connection) {
-      await connection.rollback();
+    if (transaction) {
+      try {
+        await transaction.rollback();
+      } catch (_) {}
     }
 
     console.error("Purchase payment error:", error);
@@ -1005,8 +1136,6 @@ exports.addPurchasePayment = async (req, res) => {
       success: false,
       message: "Unable to record purchase payment."
     });
-  } finally {
-    if (connection) connection.release();
   }
 };
 
@@ -1026,22 +1155,36 @@ exports.cancelPurchase = async (req, res) => {
       });
     }
 
-    const [result] = await db.execute(
-      `UPDATE purchases
-       SET status = 'CANCELLED'
-       WHERE id = ?
-         AND restaurant_id = ?
-         AND (? IS NULL OR branch_id = ?)
-         AND status = 'DRAFT'`,
-      [
-        req.params.id,
-        membership.restaurant_id,
-        membership.branch_id,
-        membership.branch_id
-      ]
-    );
+    if (!validId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid purchase ID."
+      });
+    }
 
-    if (!result.affectedRows) {
+    const pool = await getPool();
+
+    const request = pool.request()
+      .input("id", sql.BigInt, req.params.id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id);
+
+    let branchFilter = "";
+
+    if (!branchCondition(membership)) {
+      request.input("branchId", sql.BigInt, membership.branch_id);
+      branchFilter = "AND branch_id = @branchId";
+    }
+
+    const result = await request.query(`
+      UPDATE purchases
+      SET status = 'CANCELLED'
+      WHERE id = @id
+        AND restaurant_id = @restaurantId
+        ${branchFilter}
+        AND status = 'DRAFT'
+    `);
+
+    if (!result.rowsAffected[0]) {
       return res.status(400).json({
         success: false,
         message: "Purchase not found or cannot be cancelled. Only draft purchases can be cancelled."

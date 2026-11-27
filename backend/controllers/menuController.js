@@ -1,5 +1,5 @@
 
-const db = require("../config/db");
+const { sql, getPool } = require("../config/sqlServer");
 const fs = require("fs");
 const path = require("path");
 
@@ -33,18 +33,53 @@ function deleteMenuImage(imagePath) {
 // COMMON HELPERS
 // ==========================================
 
-async function getMembership(userId) {
-  const [rows] = await db.execute(
-    `SELECT restaurant_id, role
-     FROM restaurant_memberships
-     WHERE user_id = ?
-       AND status = 'active'
-     ORDER BY id ASC
-     LIMIT 1`,
-    [userId]
+function isDuplicateError(error) {
+  return (
+    error.number === 2601 ||
+    error.number === 2627 ||
+    error.code === "EREQUEST" &&
+      /duplicate key|unique constraint/i.test(error.message || "")
   );
+}
 
-  return rows[0] || null;
+function isForeignKeyError(error) {
+  return (
+    error.number === 547 ||
+    error.code === "EREQUEST" &&
+      /foreign key constraint/i.test(error.message || "")
+  );
+}
+
+function toBoolean(value, defaultValue = true) {
+  if (value === undefined || value === null || value === "") {
+    return defaultValue;
+  }
+
+  if (typeof value === "boolean") {
+    return value;
+  }
+
+  return ["true", "1", "yes"].includes(
+    String(value).toLowerCase()
+  );
+}
+
+async function getMembership(userId) {
+  const pool = await getPool();
+
+  const result = await pool.request()
+    .input("userId", sql.BigInt, userId)
+    .query(`
+      SELECT TOP (1)
+        restaurant_id,
+        role
+      FROM restaurant_memberships
+      WHERE user_id = @userId
+        AND status = 'active'
+      ORDER BY id ASC
+    `);
+
+  return result.recordset[0] || null;
 }
 
 async function validateCategory(categoryId, restaurantId) {
@@ -56,13 +91,19 @@ async function validateCategory(categoryId, restaurantId) {
     return true;
   }
 
-  const [rows] = await db.execute(
-    `SELECT id FROM menu_categories
-     WHERE id = ? AND restaurant_id = ?`,
-    [categoryId, restaurantId]
-  );
+  const pool = await getPool();
 
-  return rows.length > 0;
+  const result = await pool.request()
+    .input("categoryId", sql.BigInt, categoryId)
+    .input("restaurantId", sql.BigInt, restaurantId)
+    .query(`
+      SELECT TOP (1) id
+      FROM menu_categories
+      WHERE id = @categoryId
+        AND restaurant_id = @restaurantId
+    `);
+
+  return result.recordset.length > 0;
 }
 
 function normalizeFoodType(foodType, defaultValue = "VEG") {
@@ -95,18 +136,26 @@ exports.getCategories = async (req, res) => {
       });
     }
 
-    const [categories] = await db.execute(
-      `SELECT id, category_name, description,
-              display_order, is_active, created_at
-       FROM menu_categories
-       WHERE restaurant_id = ?
-       ORDER BY display_order ASC, category_name ASC`,
-      [membership.restaurant_id]
-    );
+    const pool = await getPool();
+
+    const result = await pool.request()
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        SELECT
+          id,
+          category_name,
+          description,
+          display_order,
+          is_active,
+          created_at
+        FROM menu_categories
+        WHERE restaurant_id = @restaurantId
+        ORDER BY display_order ASC, category_name ASC
+      `);
 
     return res.json({
       success: true,
-      categories
+      categories: result.recordset
     });
   } catch (error) {
     console.error("Get categories error:", error);
@@ -157,29 +206,44 @@ exports.createCategory = async (req, res) => {
       });
     }
 
-    const [result] = await db.execute(
-      `INSERT INTO menu_categories
-       (restaurant_id, category_name, description, display_order)
-       VALUES (?, ?, ?, ?)`,
-      [
-        membership.restaurant_id,
-        category_name.trim(),
-        description || null,
+    const pool = await getPool();
+
+    const result = await pool.request()
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .input("categoryName", sql.NVarChar(100), category_name.trim())
+      .input("description", sql.NVarChar(sql.MAX), description || null)
+      .input(
+        "displayOrder",
+        sql.Int,
         Number.isInteger(Number(display_order))
           ? Number(display_order)
           : 0
-      ]
-    );
+      )
+      .query(`
+        INSERT INTO menu_categories (
+          restaurant_id,
+          category_name,
+          description,
+          display_order
+        )
+        OUTPUT INSERTED.id
+        VALUES (
+          @restaurantId,
+          @categoryName,
+          @description,
+          @displayOrder
+        )
+      `);
 
     return res.status(201).json({
       success: true,
       message: "Category created successfully",
-      categoryId: result.insertId
+      categoryId: result.recordset[0].id
     });
   } catch (error) {
     console.error("Create category error:", error);
 
-    if (error.code === "ER_DUP_ENTRY") {
+    if (isDuplicateError(error)) {
       return res.status(409).json({
         success: false,
         message: "This category already exists"
@@ -233,26 +297,33 @@ exports.updateCategory = async (req, res) => {
       });
     }
 
-    const [result] = await db.execute(
-      `UPDATE menu_categories
-       SET category_name = ?,
-           description = ?,
-           display_order = ?,
-           is_active = ?
-       WHERE id = ? AND restaurant_id = ?`,
-      [
-        category_name.trim(),
-        description || null,
+    const pool = await getPool();
+
+    const result = await pool.request()
+      .input("categoryName", sql.NVarChar(100), category_name.trim())
+      .input("description", sql.NVarChar(sql.MAX), description || null)
+      .input(
+        "displayOrder",
+        sql.Int,
         Number.isInteger(Number(display_order))
           ? Number(display_order)
-          : 0,
-        is_active === undefined ? 1 : (is_active ? 1 : 0),
-        req.params.id,
-        membership.restaurant_id
-      ]
-    );
+          : 0
+      )
+      .input("isActive", sql.Bit, toBoolean(is_active))
+      .input("categoryId", sql.BigInt, req.params.id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        UPDATE menu_categories
+        SET
+          category_name = @categoryName,
+          description = @description,
+          display_order = @displayOrder,
+          is_active = @isActive
+        WHERE id = @categoryId
+          AND restaurant_id = @restaurantId
+      `);
 
-    if (result.affectedRows === 0) {
+    if (result.rowsAffected[0] === 0) {
       return res.status(404).json({
         success: false,
         message: "Category not found"
@@ -266,7 +337,7 @@ exports.updateCategory = async (req, res) => {
   } catch (error) {
     console.error("Update category error:", error);
 
-    if (error.code === "ER_DUP_ENTRY") {
+    if (isDuplicateError(error)) {
       return res.status(409).json({
         success: false,
         message: "This category already exists"
@@ -299,13 +370,18 @@ exports.deleteCategory = async (req, res) => {
       });
     }
 
-    const [result] = await db.execute(
-      `DELETE FROM menu_categories
-       WHERE id = ? AND restaurant_id = ?`,
-      [req.params.id, membership.restaurant_id]
-    );
+    const pool = await getPool();
 
-    if (result.affectedRows === 0) {
+    const result = await pool.request()
+      .input("categoryId", sql.BigInt, req.params.id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        DELETE FROM menu_categories
+        WHERE id = @categoryId
+          AND restaurant_id = @restaurantId
+      `);
+
+    if (result.rowsAffected[0] === 0) {
       return res.status(404).json({
         success: false,
         message: "Category not found"
@@ -319,7 +395,7 @@ exports.deleteCategory = async (req, res) => {
   } catch (error) {
     console.error("Delete category error:", error);
 
-    if (error.code === "ER_ROW_IS_REFERENCED_2") {
+    if (isForeignKeyError(error)) {
       return res.status(409).json({
         success: false,
         message:
@@ -350,8 +426,12 @@ exports.getMenuItems = async (req, res) => {
       });
     }
 
-    const [items] = await db.execute(
-      `SELECT
+    const pool = await getPool();
+
+    const result = await pool.request()
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        SELECT
           mi.id,
           mi.category_id,
           mc.category_name,
@@ -366,18 +446,17 @@ exports.getMenuItems = async (req, res) => {
           mi.is_available,
           mi.is_active,
           mi.display_order
-       FROM menu_items mi
-       LEFT JOIN menu_categories mc
-         ON mc.id = mi.category_id
-        AND mc.restaurant_id = mi.restaurant_id
-       WHERE mi.restaurant_id = ?
-       ORDER BY mi.display_order ASC, mi.item_name ASC`,
-      [membership.restaurant_id]
-    );
+        FROM menu_items mi
+        LEFT JOIN menu_categories mc
+          ON mc.id = mi.category_id
+          AND mc.restaurant_id = mi.restaurant_id
+        WHERE mi.restaurant_id = @restaurantId
+        ORDER BY mi.display_order ASC, mi.item_name ASC
+      `);
 
     return res.json({
       success: true,
-      items
+      items: result.recordset
     });
   } catch (error) {
     console.error("Get menu items error:", error);
@@ -486,8 +565,34 @@ exports.createMenuItem = async (req, res) => {
       ? `/uploads/menu-items/${req.file.filename}`
       : null;
 
-    const [result] = await db.execute(
-      `INSERT INTO menu_items (
+    const pool = await getPool();
+
+    const result = await pool.request()
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .input("categoryId", sql.BigInt, category_id || null)
+      .input("itemName", sql.NVarChar(150), item_name.trim())
+      .input("itemCode", sql.NVarChar(100), item_code || null)
+      .input("description", sql.NVarChar(sql.MAX), description || null)
+      .input("imagePath", sql.NVarChar(500), imagePath)
+      .input("foodType", sql.NVarChar(20), normalizedFoodType)
+      .input("price", sql.Decimal(18, 2), itemPrice)
+      .input("gstRate", sql.Decimal(5, 2), gstRate)
+      .input(
+        "preparationTime",
+        sql.Int,
+        preparation_time_minutes
+          ? Number(preparation_time_minutes)
+          : null
+      )
+      .input(
+        "displayOrder",
+        sql.Int,
+        Number.isInteger(Number(display_order))
+          ? Number(display_order)
+          : 0
+      )
+      .query(`
+        INSERT INTO menu_items (
           restaurant_id,
           category_id,
           item_name,
@@ -499,36 +604,32 @@ exports.createMenuItem = async (req, res) => {
           gst_rate,
           preparation_time_minutes,
           display_order
-       )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        membership.restaurant_id,
-        category_id || null,
-        item_name.trim(),
-        item_code || null,
-        description || null,
-        imagePath,
-        normalizedFoodType,
-        itemPrice.toFixed(2),
-        gstRate.toFixed(2),
-        preparation_time_minutes
-          ? Number(preparation_time_minutes)
-          : null,
-        Number.isInteger(Number(display_order))
-          ? Number(display_order)
-          : 0
-      ]
-    );
+        )
+        OUTPUT INSERTED.id
+        VALUES (
+          @restaurantId,
+          @categoryId,
+          @itemName,
+          @itemCode,
+          @description,
+          @imagePath,
+          @foodType,
+          @price,
+          @gstRate,
+          @preparationTime,
+          @displayOrder
+        )
+      `);
 
     return res.status(201).json({
       success: true,
       message: "Menu item created successfully",
-      itemId: result.insertId
+      itemId: result.recordset[0].id
     });
   } catch (error) {
     console.error("Create menu item error:", error);
 
-    if (error.code === "ER_DUP_ENTRY") {
+    if (isDuplicateError(error)) {
       return res.status(409).json({
         success: false,
         message: "This item code already exists"
@@ -587,6 +688,13 @@ exports.updateMenuItem = async (req, res) => {
       });
     }
 
+    if (item_name.trim().length > 150) {
+      return res.status(400).json({
+        success: false,
+        message: "Item name cannot exceed 150 characters"
+      });
+    }
+
     const normalizedFoodType = normalizeFoodType(food_type, "");
 
     if (!normalizedFoodType) {
@@ -631,68 +739,89 @@ exports.updateMenuItem = async (req, res) => {
       });
     }
 
-    // Get the current image and confirm the item belongs to this restaurant.
-    const [existingRows] = await db.execute(
-      `SELECT image_path
-       FROM menu_items
-       WHERE id = ? AND restaurant_id = ?`,
-      [req.params.id, membership.restaurant_id]
-    );
+    const pool = await getPool();
 
-    if (existingRows.length === 0) {
+    // Get the current image and confirm item ownership.
+    const existingResult = await pool.request()
+      .input("itemId", sql.BigInt, req.params.id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        SELECT image_path
+        FROM menu_items
+        WHERE id = @itemId
+          AND restaurant_id = @restaurantId
+      `);
+
+    if (existingResult.recordset.length === 0) {
       return res.status(404).json({
         success: false,
         message: "Menu item not found"
       });
     }
 
-    const oldImagePath = existingRows[0].image_path;
+    const oldImagePath = existingResult.recordset[0].image_path;
 
     // Keep the old image unless a new one is uploaded or removal is requested.
     let imagePath = oldImagePath;
 
     if (req.file) {
       imagePath = `/uploads/menu-items/${req.file.filename}`;
-    } else if (remove_image === "true") {
+    } else if (remove_image === "true" || remove_image === true) {
       imagePath = null;
     }
 
-    await db.execute(
-      `UPDATE menu_items
-       SET category_id = ?,
-           item_name = ?,
-           item_code = ?,
-           description = ?,
-           image_path = ?,
-           food_type = ?,
-           price = ?,
-           gst_rate = ?,
-           preparation_time_minutes = ?,
-           display_order = ?,
-           is_available = ?,
-           is_active = ?
-       WHERE id = ? AND restaurant_id = ?`,
-      [
-        category_id || null,
-        item_name.trim(),
-        item_code || null,
-        description || null,
-        imagePath,
-        normalizedFoodType,
-        itemPrice.toFixed(2),
-        gstRate.toFixed(2),
+    const updateResult = await pool.request()
+      .input("categoryId", sql.BigInt, category_id || null)
+      .input("itemName", sql.NVarChar(150), item_name.trim())
+      .input("itemCode", sql.NVarChar(100), item_code || null)
+      .input("description", sql.NVarChar(sql.MAX), description || null)
+      .input("imagePath", sql.NVarChar(500), imagePath)
+      .input("foodType", sql.NVarChar(20), normalizedFoodType)
+      .input("price", sql.Decimal(18, 2), itemPrice)
+      .input("gstRate", sql.Decimal(5, 2), gstRate)
+      .input(
+        "preparationTime",
+        sql.Int,
         preparation_time_minutes
           ? Number(preparation_time_minutes)
-          : null,
+          : null
+      )
+      .input(
+        "displayOrder",
+        sql.Int,
         Number.isInteger(Number(display_order))
           ? Number(display_order)
-          : 0,
-        is_available === undefined ? 1 : (is_available ? 1 : 0),
-        is_active === undefined ? 1 : (is_active ? 1 : 0),
-        req.params.id,
-        membership.restaurant_id
-      ]
-    );
+          : 0
+      )
+      .input("isAvailable", sql.Bit, toBoolean(is_available))
+      .input("isActive", sql.Bit, toBoolean(is_active))
+      .input("itemId", sql.BigInt, req.params.id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        UPDATE menu_items
+        SET
+          category_id = @categoryId,
+          item_name = @itemName,
+          item_code = @itemCode,
+          description = @description,
+          image_path = @imagePath,
+          food_type = @foodType,
+          price = @price,
+          gst_rate = @gstRate,
+          preparation_time_minutes = @preparationTime,
+          display_order = @displayOrder,
+          is_available = @isAvailable,
+          is_active = @isActive
+        WHERE id = @itemId
+          AND restaurant_id = @restaurantId
+      `);
+
+    if (updateResult.rowsAffected[0] === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Menu item not found"
+      });
+    }
 
     // Delete the old file only after the database update succeeds.
     if (oldImagePath && oldImagePath !== imagePath) {
@@ -706,7 +835,7 @@ exports.updateMenuItem = async (req, res) => {
   } catch (error) {
     console.error("Update menu item error:", error);
 
-    if (error.code === "ER_DUP_ENTRY") {
+    if (isDuplicateError(error)) {
       return res.status(409).json({
         success: false,
         message: "This item code already exists"
@@ -743,30 +872,38 @@ exports.deleteMenuItem = async (req, res) => {
       });
     }
 
-    // Get the image before deleting the menu item.
-    const [existingRows] = await db.execute(
-      `SELECT image_path
-       FROM menu_items
-       WHERE id = ? AND restaurant_id = ?`,
-      [req.params.id, membership.restaurant_id]
-    );
+    const pool = await getPool();
 
-    if (existingRows.length === 0) {
+    // Get the image before deleting the menu item.
+    const existingResult = await pool.request()
+      .input("itemId", sql.BigInt, req.params.id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        SELECT image_path
+        FROM menu_items
+        WHERE id = @itemId
+          AND restaurant_id = @restaurantId
+      `);
+
+    if (existingResult.recordset.length === 0) {
       return res.status(404).json({
         success: false,
         message: "Menu item not found"
       });
     }
 
-    const oldImagePath = existingRows[0].image_path;
+    const oldImagePath = existingResult.recordset[0].image_path;
 
-    const [result] = await db.execute(
-      `DELETE FROM menu_items
-       WHERE id = ? AND restaurant_id = ?`,
-      [req.params.id, membership.restaurant_id]
-    );
+    const deleteResult = await pool.request()
+      .input("itemId", sql.BigInt, req.params.id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        DELETE FROM menu_items
+        WHERE id = @itemId
+          AND restaurant_id = @restaurantId
+      `);
 
-    if (result.affectedRows === 0) {
+    if (deleteResult.rowsAffected[0] === 0) {
       return res.status(404).json({
         success: false,
         message: "Menu item not found"

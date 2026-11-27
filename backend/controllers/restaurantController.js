@@ -1,9 +1,9 @@
 
 const fs = require("fs");
 const path = require("path");
-const pool = require("../config/db");
+const { sql, getPool } = require("../config/sqlServer");
 
-// Helper: safely delete an uploaded file
+// Helper: safely delete an uploaded file.
 const deleteFile = (filePath) => {
   try {
     if (filePath && fs.existsSync(filePath)) {
@@ -14,60 +14,57 @@ const deleteFile = (filePath) => {
   }
 };
 
-// Get the logged-in user's restaurant profile
+// Get the logged-in user's restaurant profile.
 exports.getProfile = async (req, res, next) => {
   try {
-    const userId = req.user.userId;
+    const pool = await getPool();
 
-    const [rows] = await pool.execute(
-      `SELECT
-        r.id,
-        r.legal_name,
-        r.display_name,
-        r.slug,
-        r.email,
-        r.phone,
-        r.gstin,
-        r.logo_path,
-        r.address_line1,
-        r.address_line2,
-        r.city,
-        r.state,
-        r.postal_code,
-        r.website,
-        r.country_code,
-        r.currency_code,
-        r.timezone,
-        r.locale,
+    const result = await pool.request()
+      .input("userId", sql.BigInt, req.user.userId)
+      .query(`
+        SELECT TOP (1)
+          r.id,
+          r.legal_name,
+          r.display_name,
+          r.slug,
+          r.email,
+          r.phone,
+          r.gstin,
+          r.logo_path,
+          r.address_line1,
+          r.address_line2,
+          r.city,
+          r.state,
+          r.postal_code,
+          r.website,
+          r.country_code,
+          r.currency_code,
+          r.timezone,
+          r.locale,
 
-        -- Bank details
-        r.bank_account_holder,
-        r.bank_name,
-        r.bank_account_number,
-        r.bank_ifsc_code,
-        r.bank_branch_name,
+          r.bank_account_holder,
+          r.bank_name,
+          r.bank_account_number,
+          r.bank_ifsc_code,
+          r.bank_branch_name,
 
-        -- UPI details
-        r.upi_id,
-        r.upi_payee_name,
-        r.upi_enabled,
+          r.upi_id,
+          r.upi_payee_name,
+          r.upi_enabled,
 
-        -- Invoice preferences
-        r.show_bank_details_on_invoice,
-        r.show_upi_qr_on_invoice
+          r.show_bank_details_on_invoice,
+          r.show_upi_qr_on_invoice
 
-       FROM restaurant_memberships rm
-       INNER JOIN restaurants r
-         ON r.id = rm.restaurant_id
-       WHERE rm.user_id = ?
-         AND rm.status = 'active'
-         AND r.status IN ('trial', 'active')
-       ORDER BY r.id ASC
-       LIMIT 1`,
-      [userId]
-    );
+        FROM restaurant_memberships rm
+        INNER JOIN restaurants r
+          ON r.id = rm.restaurant_id
+        WHERE rm.user_id = @userId
+          AND rm.status = 'active'
+          AND r.status IN ('trial', 'active')
+        ORDER BY r.id ASC
+      `);
 
-    if (rows.length === 0) {
+    if (result.recordset.length === 0) {
       return res.status(404).json({
         success: false,
         message: "No active restaurant found."
@@ -76,19 +73,16 @@ exports.getProfile = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      restaurant: rows[0]
+      restaurant: result.recordset[0]
     });
   } catch (error) {
     next(error);
   }
 };
 
-
-// Update the logged-in user's restaurant profile
+// Update the logged-in user's restaurant profile.
 exports.updateProfile = async (req, res, next) => {
   try {
-    const userId = req.user.userId;
-
     const allowedFields = [
       "legal_name",
       "display_name",
@@ -106,30 +100,33 @@ exports.updateProfile = async (req, res, next) => {
       "timezone",
       "locale",
 
-      // Bank details
       "bank_account_holder",
       "bank_name",
       "bank_account_number",
       "bank_ifsc_code",
       "bank_branch_name",
 
-      // UPI details
       "upi_id",
       "upi_payee_name",
       "upi_enabled",
 
-      // Invoice preferences
       "show_bank_details_on_invoice",
       "show_upi_qr_on_invoice"
     ];
 
     const updates = {};
 
+    const booleanFields = [
+      "upi_enabled",
+      "show_bank_details_on_invoice",
+      "show_upi_qr_on_invoice"
+    ];
+
     for (const field of allowedFields) {
       if (Object.prototype.hasOwnProperty.call(req.body, field)) {
         let value = req.body[field];
 
-        // GSTIN validation
+        // GSTIN validation.
         if (field === "gstin" && value) {
           value = String(value).trim().toUpperCase();
 
@@ -144,7 +141,7 @@ exports.updateProfile = async (req, res, next) => {
           }
         }
 
-        // Normalize UPI ID
+        // Normalize UPI ID.
         if (field === "upi_id" && value) {
           value = String(value).trim().toLowerCase();
 
@@ -159,7 +156,7 @@ exports.updateProfile = async (req, res, next) => {
           }
         }
 
-        // Normalize IFSC code
+        // Normalize IFSC code.
         if (field === "bank_ifsc_code" && value) {
           value = String(value).trim().toUpperCase();
 
@@ -173,7 +170,7 @@ exports.updateProfile = async (req, res, next) => {
           }
         }
 
-        // Normalize account number
+        // Normalize account number.
         if (field === "bank_account_number" && value) {
           value = String(value).trim();
 
@@ -185,13 +182,7 @@ exports.updateProfile = async (req, res, next) => {
           }
         }
 
-        // Normalize boolean database fields to 0 or 1
-        const booleanFields = [
-          "upi_enabled",
-          "show_bank_details_on_invoice",
-          "show_upi_qr_on_invoice"
-        ];
-
+        // Normalize boolean database fields.
         if (booleanFields.includes(field)) {
           if (
             value === true ||
@@ -215,7 +206,7 @@ exports.updateProfile = async (req, res, next) => {
           }
         }
 
-        // Trim text fields
+        // Trim text fields.
         if (
           typeof value === "string" &&
           !booleanFields.includes(field)
@@ -234,7 +225,7 @@ exports.updateProfile = async (req, res, next) => {
       });
     }
 
-    // Required restaurant names
+    // Required restaurant names.
     if (
       updates.display_name !== undefined &&
       !updates.display_name
@@ -255,30 +246,33 @@ exports.updateProfile = async (req, res, next) => {
       });
     }
 
-    // Get active restaurant membership
-    const [memberships] = await pool.execute(
-      `SELECT r.id, rm.role
-       FROM restaurant_memberships rm
-       INNER JOIN restaurants r
-         ON r.id = rm.restaurant_id
-       WHERE rm.user_id = ?
-         AND rm.status = 'active'
-         AND r.status IN ('trial', 'active')
-       ORDER BY r.id ASC
-       LIMIT 1`,
-      [userId]
-    );
+    const pool = await getPool();
 
-    if (memberships.length === 0) {
+    const membershipResult = await pool.request()
+      .input("userId", sql.BigInt, req.user.userId)
+      .query(`
+        SELECT TOP (1)
+          r.id,
+          rm.role
+        FROM restaurant_memberships rm
+        INNER JOIN restaurants r
+          ON r.id = rm.restaurant_id
+        WHERE rm.user_id = @userId
+          AND rm.status = 'active'
+          AND r.status IN ('trial', 'active')
+        ORDER BY r.id ASC
+      `);
+
+    if (membershipResult.recordset.length === 0) {
       return res.status(404).json({
         success: false,
         message: "No active restaurant found."
       });
     }
 
-    const membership = memberships[0];
+    const membership = membershipResult.recordset[0];
 
-    // Only owner and admin can update restaurant settings
+    // Only owner and admin can update restaurant settings.
     if (!["owner", "admin"].includes(membership.role)) {
       return res.status(403).json({
         success: false,
@@ -286,7 +280,7 @@ exports.updateProfile = async (req, res, next) => {
       });
     }
 
-    // UPI must have an ID and payee name when enabled
+    // UPI must have an ID and payee name when enabled.
     if (
       updates.upi_enabled === 1 &&
       (
@@ -299,21 +293,26 @@ exports.updateProfile = async (req, res, next) => {
       });
     }
 
-    const restaurantId = membership.id;
+    const request = pool.request();
+    request.input("restaurantId", sql.BigInt, membership.id);
+
     const fields = Object.keys(updates);
 
-    const setClause = fields
-      .map((field) => `\`${field}\` = ?`)
-      .join(", ");
+    const setClause = fields.map((field, index) => {
+      if (booleanFields.includes(field)) {
+        request.input(`value${index}`, sql.Bit, updates[field]);
+      } else {
+        request.input(`value${index}`, sql.NVarChar(sql.MAX), updates[field]);
+      }
 
-    const values = fields.map((field) => updates[field]);
+      return `[${field}] = @value${index}`;
+    }).join(", ");
 
-    await pool.execute(
-      `UPDATE restaurants
-       SET ${setClause}
-       WHERE id = ?`,
-      [...values, restaurantId]
-    );
+    await request.query(`
+      UPDATE restaurants
+      SET ${setClause}
+      WHERE id = @restaurantId
+    `);
 
     return res.status(200).json({
       success: true,
@@ -324,8 +323,7 @@ exports.updateProfile = async (req, res, next) => {
   }
 };
 
-
-// Upload restaurant logo
+// Upload restaurant logo.
 exports.uploadLogo = async (req, res, next) => {
   try {
     const userId = req.user.userId;
@@ -337,20 +335,25 @@ exports.uploadLogo = async (req, res, next) => {
       });
     }
 
-    const [memberships] = await pool.execute(
-      `SELECT r.id, r.logo_path, rm.role
-       FROM restaurant_memberships rm
-       INNER JOIN restaurants r
-         ON r.id = rm.restaurant_id
-       WHERE rm.user_id = ?
-         AND rm.status = 'active'
-         AND r.status IN ('trial', 'active')
-       ORDER BY r.id ASC
-       LIMIT 1`,
-      [userId]
-    );
+    const pool = await getPool();
 
-    if (memberships.length === 0) {
+    const result = await pool.request()
+      .input("userId", sql.BigInt, userId)
+      .query(`
+        SELECT TOP (1)
+          r.id,
+          r.logo_path,
+          rm.role
+        FROM restaurant_memberships rm
+        INNER JOIN restaurants r
+          ON r.id = rm.restaurant_id
+        WHERE rm.user_id = @userId
+          AND rm.status = 'active'
+          AND r.status IN ('trial', 'active')
+        ORDER BY r.id ASC
+      `);
+
+    if (result.recordset.length === 0) {
       deleteFile(req.file.path);
 
       return res.status(404).json({
@@ -359,7 +362,7 @@ exports.uploadLogo = async (req, res, next) => {
       });
     }
 
-    const membership = memberships[0];
+    const membership = result.recordset[0];
 
     if (!["owner", "admin"].includes(membership.role)) {
       deleteFile(req.file.path);
@@ -370,18 +373,20 @@ exports.uploadLogo = async (req, res, next) => {
       });
     }
 
-    // Generate the uploaded logo path
+    // Generate the uploaded logo path.
     const logoPath = `/uploads/restaurant-logos/${req.file.filename}`;
 
-    // Save the logo path in the restaurants table
-    await pool.execute(
-      `UPDATE restaurants
-       SET logo_path = ?
-       WHERE id = ?`,
-      [logoPath, membership.id]
-    );
+    // Save the logo path in SQL Server.
+    await pool.request()
+      .input("logoPath", sql.NVarChar(500), logoPath)
+      .input("restaurantId", sql.BigInt, membership.id)
+      .query(`
+        UPDATE restaurants
+        SET logo_path = @logoPath
+        WHERE id = @restaurantId
+      `);
 
-    // Delete the previous logo after successful database update
+    // Delete the previous logo after successful database update.
     if (membership.logo_path) {
       const oldFilename = path.basename(membership.logo_path);
 
@@ -401,9 +406,8 @@ exports.uploadLogo = async (req, res, next) => {
       message: "Restaurant logo uploaded successfully.",
       logo_path: logoPath
     });
-
   } catch (error) {
-    // Delete the newly uploaded file if the operation fails
+    // Delete the newly uploaded file if the operation fails.
     if (req.file) {
       deleteFile(req.file.path);
     }

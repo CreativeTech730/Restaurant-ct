@@ -1,4 +1,5 @@
-const db = require("../config/db");
+
+const { sql, getPool } = require("../config/sqlServer");
 const crypto = require("crypto");
 
 const allowedRoles = ["owner", "admin", "manager", "cashier"];
@@ -7,7 +8,7 @@ const toPaise = (value) => Math.round(Number(value) * 100);
 const fromPaise = (value) => (value / 100).toFixed(2);
 
 exports.simulateCardPayment = async (req, res) => {
-  let connection;
+  let transaction;
 
   try {
     // Never allow the simulator in production.
@@ -39,16 +40,29 @@ exports.simulateCardPayment = async (req, res) => {
       });
     }
 
-    const [memberships] = await db.execute(
-      `SELECT restaurant_id, branch_id, role
-       FROM restaurant_memberships
-       WHERE user_id = ? AND status = 'active'
-       ORDER BY id ASC
-       LIMIT 1`,
-      [req.user.userId],
-    );
+    const pool = await getPool();
 
-    if (!memberships.length || !allowedRoles.includes(memberships[0].role)) {
+    // Find active restaurant membership.
+    const membershipResult = await pool
+      .request()
+      .input("userId", sql.BigInt, req.user.userId)
+      .query(`
+        SELECT TOP (1)
+          restaurant_id,
+          branch_id,
+          role
+        FROM restaurant_memberships
+        WHERE user_id = @userId
+          AND status = 'active'
+        ORDER BY id ASC
+      `);
+
+    const memberships = membershipResult.recordset;
+
+    if (
+      !memberships.length ||
+      !allowedRoles.includes(memberships[0].role)
+    ) {
       return res.status(403).json({
         success: false,
         message: "You do not have permission to collect payments.",
@@ -57,20 +71,30 @@ exports.simulateCardPayment = async (req, res) => {
 
     const membership = memberships[0];
 
-    connection = await db.getConnection();
-    await connection.beginTransaction();
+    transaction = new sql.Transaction(pool);
+    await transaction.begin();
 
-    const [orders] = await connection.execute(
-      `SELECT id, restaurant_id, branch_id, order_status,
-              grand_total, amount_paid, balance_due
-       FROM orders
-       WHERE id = ? AND restaurant_id = ?
-       FOR UPDATE`,
-      [orderId, membership.restaurant_id],
-    );
+    // Lock the order while processing its payment.
+    const orderResult = await new sql.Request(transaction)
+      .input("orderId", sql.BigInt, orderId)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        SELECT
+          id,
+          restaurant_id,
+          branch_id,
+          order_status,
+          grand_total,
+          amount_paid,
+          balance_due
+        FROM orders WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
+        WHERE id = @orderId
+          AND restaurant_id = @restaurantId
+      `);
 
-    if (!orders.length) {
-      await connection.rollback();
+    if (!orderResult.recordset.length) {
+      await transaction.rollback();
+      transaction = null;
 
       return res.status(404).json({
         success: false,
@@ -78,14 +102,15 @@ exports.simulateCardPayment = async (req, res) => {
       });
     }
 
-    const order = orders[0];
+    const order = orderResult.recordset[0];
 
     if (
       order.order_status === "CANCELLED" ||
       (membership.branch_id !== null &&
         Number(membership.branch_id) !== Number(order.branch_id))
     ) {
-      await connection.rollback();
+      await transaction.rollback();
+      transaction = null;
 
       return res.status(403).json({
         success: false,
@@ -97,7 +122,8 @@ exports.simulateCardPayment = async (req, res) => {
     const balancePaise = toPaise(order.balance_due);
 
     if (amountPaise !== balancePaise) {
-      await connection.rollback();
+      await transaction.rollback();
+      transaction = null;
 
       return res.status(400).json({
         success: false,
@@ -106,56 +132,88 @@ exports.simulateCardPayment = async (req, res) => {
     }
 
     const reference = crypto.randomUUID();
-    const paymentStatus = outcome === "APPROVED" ? "SUCCESS" : "FAILED";
 
-    await connection.execute(
-      `INSERT INTO order_payments (
-        restaurant_id,
-        branch_id,
-        order_id,
-        payment_method,
-        payment_status,
-        amount,
-        transaction_reference,
-        payment_notes,
-        received_by_user_id,
-        paid_at,
-        payment_provider,
-        provider_order_id,
-        provider_payment_id
-      )
-      VALUES (?, ?, ?, 'CARD', ?, ?, ?, ?, ?,
-              CASE WHEN ? = 'SUCCESS' THEN NOW() ELSE NULL END,
-              'DEVELOPMENT_SIMULATOR', ?, ?)`,
-      [
-        membership.restaurant_id,
-        order.branch_id,
-        orderId,
-        paymentStatus,
-        fromPaise(amountPaise),
-        reference,
+    const paymentStatus =
+      outcome === "APPROVED" ? "SUCCESS" : "FAILED";
+
+    // Record the simulated card payment.
+    await new sql.Request(transaction)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .input("branchId", sql.BigInt, order.branch_id)
+      .input("orderId", sql.BigInt, orderId)
+      .input("paymentStatus", sql.NVarChar(20), paymentStatus)
+      .input("amount", sql.Decimal(18, 2), fromPaise(amountPaise))
+      .input("reference", sql.NVarChar(255), reference)
+      .input(
+        "paymentNotes",
+        sql.NVarChar(500),
         outcome === "APPROVED"
           ? "Development simulator: simulated card approval"
-          : "Development simulator: simulated card decline",
-        req.user.userId,
-        paymentStatus,
-        `DEV_ORDER_${reference}`,
-        `DEV_PAYMENT_${reference}`,
-      ],
-    );
+          : "Development simulator: simulated card decline"
+      )
+      .input("userId", sql.BigInt, req.user.userId)
+      .input(
+        "providerOrderId",
+        sql.NVarChar(255),
+        `DEV_ORDER_${reference}`
+      )
+      .input(
+        "providerPaymentId",
+        sql.NVarChar(255),
+        `DEV_PAYMENT_${reference}`
+      )
+      .query(`
+        INSERT INTO order_payments (
+          restaurant_id,
+          branch_id,
+          order_id,
+          payment_method,
+          payment_status,
+          amount,
+          transaction_reference,
+          payment_notes,
+          received_by_user_id,
+          paid_at,
+          payment_provider,
+          provider_order_id,
+          provider_payment_id
+        )
+        VALUES (
+          @restaurantId,
+          @branchId,
+          @orderId,
+          'CARD',
+          @paymentStatus,
+          @amount,
+          @reference,
+          @paymentNotes,
+          @userId,
+          CASE
+            WHEN @paymentStatus = 'SUCCESS'
+            THEN SYSDATETIME()
+            ELSE NULL
+          END,
+          'DEVELOPMENT_SIMULATOR',
+          @providerOrderId,
+          @providerPaymentId
+        )
+      `);
 
     // Only successful payments contribute to the order balance.
-    const [paymentRows] = await connection.execute(
-      `SELECT COALESCE(SUM(amount), 0) AS paid
-       FROM order_payments
-       WHERE restaurant_id = ?
-         AND branch_id = ?
-         AND order_id = ?
-         AND payment_status = 'SUCCESS'`,
-      [membership.restaurant_id, order.branch_id, orderId],
-    );
+    const paymentResult = await new sql.Request(transaction)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .input("branchId", sql.BigInt, order.branch_id)
+      .input("orderId", sql.BigInt, orderId)
+      .query(`
+        SELECT COALESCE(SUM(amount), 0) AS paid
+        FROM order_payments
+        WHERE restaurant_id = @restaurantId
+          AND branch_id = @branchId
+          AND order_id = @orderId
+          AND payment_status = 'SUCCESS'
+      `);
 
-    const paidPaise = toPaise(paymentRows[0].paid);
+    const paidPaise = toPaise(paymentResult.recordset[0].paid);
     const totalPaise = toPaise(order.grand_total);
 
     if (paidPaise > totalPaise) {
@@ -165,34 +223,38 @@ exports.simulateCardPayment = async (req, res) => {
     const balanceDuePaise = totalPaise - paidPaise;
 
     const newPaymentStatus =
-      paidPaise === 0 ? "UNPAID" : balanceDuePaise === 0 ? "PAID" : "PARTIAL";
+      paidPaise === 0
+        ? "UNPAID"
+        : balanceDuePaise === 0
+          ? "PAID"
+          : "PARTIAL";
 
-    await connection.execute(
-      `UPDATE orders
-       SET amount_paid = ?,
-           balance_due = ?,
-           payment_status = ?,
-           completed_at =
-             CASE
-               WHEN ? = 'PAID'
-               THEN COALESCE(completed_at, NOW())
-               ELSE completed_at
-             END
-       WHERE id = ?
-         AND restaurant_id = ?
-         AND branch_id = ?`,
-      [
-        fromPaise(paidPaise),
-        fromPaise(balanceDuePaise),
-        newPaymentStatus,
-        newPaymentStatus,
-        orderId,
-        membership.restaurant_id,
-        order.branch_id,
-      ],
-    );
+    // Update order payment totals.
+    await new sql.Request(transaction)
+      .input("amountPaid", sql.Decimal(18, 2), fromPaise(paidPaise))
+      .input("balanceDue", sql.Decimal(18, 2), fromPaise(balanceDuePaise))
+      .input("paymentStatus", sql.NVarChar(20), newPaymentStatus)
+      .input("orderId", sql.BigInt, orderId)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .input("branchId", sql.BigInt, order.branch_id)
+      .query(`
+        UPDATE orders
+        SET amount_paid = @amountPaid,
+            balance_due = @balanceDue,
+            payment_status = @paymentStatus,
+            completed_at =
+              CASE
+                WHEN @paymentStatus = 'PAID'
+                THEN COALESCE(completed_at, SYSDATETIME())
+                ELSE completed_at
+              END
+        WHERE id = @orderId
+          AND restaurant_id = @restaurantId
+          AND branch_id = @branchId
+      `);
 
-    await connection.commit();
+    await transaction.commit();
+    transaction = null;
 
     return res.status(201).json({
       success: true,
@@ -210,8 +272,8 @@ exports.simulateCardPayment = async (req, res) => {
       simulator: true,
     });
   } catch (error) {
-    if (connection) {
-      await connection.rollback().catch(() => {});
+    if (transaction) {
+      await transaction.rollback().catch(() => {});
     }
 
     console.error("Card payment simulator error:", error);
@@ -220,9 +282,5 @@ exports.simulateCardPayment = async (req, res) => {
       success: false,
       message: "Unable to simulate card payment.",
     });
-  } finally {
-    if (connection) {
-      connection.release();
-    }
   }
 };

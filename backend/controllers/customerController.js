@@ -1,20 +1,22 @@
 
-const db = require("../config/db");
+const { sql, getPool } = require("../config/sqlServer");
 
 const adminRoles = ["owner", "admin", "manager"];
 
 async function getMembership(userId) {
-  const [rows] = await db.execute(
-    `SELECT restaurant_id, branch_id, role
-     FROM restaurant_memberships
-     WHERE user_id = ?
-       AND status = 'active'
-     ORDER BY id ASC
-     LIMIT 1`,
-    [userId]
-  );
+  const pool = await getPool();
 
-  return rows[0] || null;
+  const result = await pool.request()
+    .input("userId", sql.BigInt, userId)
+    .query(`
+      SELECT TOP (1) restaurant_id, branch_id, role
+      FROM restaurant_memberships
+      WHERE user_id = @userId
+        AND status = 'active'
+      ORDER BY id ASC
+    `);
+
+  return result.recordset[0] || null;
 }
 
 function validateCustomer(data) {
@@ -40,7 +42,7 @@ function validateCustomer(data) {
     ["city", 100],
     ["state", 100],
     ["postal_code", 20],
-    ["notes", 10000],
+    ["notes", 10000]
   ];
 
   for (const [field, maxLength] of fields) {
@@ -88,62 +90,55 @@ exports.getCustomers = async (req, res) => {
     if (!membership) {
       return res.status(403).json({
         success: false,
-        message: "Active restaurant membership not found.",
+        message: "Active restaurant membership not found."
       });
     }
 
-    const [customers] = await db.execute(
-      `SELECT
-         c.*,
-         COUNT(
-           DISTINCT CASE
-             WHEN o.order_status <> 'CANCELLED' THEN o.id
-           END
-         ) AS total_orders,
-         COALESCE(
-           SUM(
-             CASE
-               WHEN o.order_status <> 'CANCELLED'
-               THEN o.balance_due
-               ELSE 0
-             END
-           ),
-           0
-         ) AS order_balance_due,
-         (
-           c.opening_balance +
-           COALESCE(
-             SUM(
-               CASE
-                 WHEN o.order_status <> 'CANCELLED'
-                 THEN o.balance_due
-                 ELSE 0
-               END
-             ),
-             0
-           )
-         ) AS outstanding_balance
-       FROM customers c
-       LEFT JOIN orders o
-         ON o.customer_id = c.id
-        AND o.restaurant_id = c.restaurant_id
-       WHERE c.restaurant_id = ?
-       GROUP BY c.id
-       ORDER BY c.customer_name ASC`,
-      [membership.restaurant_id]
-    );
+    const pool = await getPool();
+
+    const result = await pool.request()
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        SELECT
+          c.*,
+          COALESCE(order_totals.total_orders, 0) AS total_orders,
+          COALESCE(order_totals.order_balance_due, 0) AS order_balance_due,
+          c.opening_balance +
+            COALESCE(order_totals.order_balance_due, 0) AS outstanding_balance
+        FROM customers c
+        LEFT JOIN (
+          SELECT
+            customer_id,
+            restaurant_id,
+            COUNT(DISTINCT CASE
+              WHEN order_status <> 'CANCELLED' THEN id
+            END) AS total_orders,
+            SUM(CASE
+              WHEN order_status <> 'CANCELLED' THEN balance_due
+              ELSE 0
+            END) AS order_balance_due
+          FROM orders
+          GROUP BY customer_id, restaurant_id
+        ) order_totals
+          ON order_totals.customer_id = c.id
+         AND order_totals.restaurant_id = c.restaurant_id
+        WHERE c.restaurant_id = @restaurantId
+        ORDER BY c.customer_name ASC
+      `);
+
+    const customers = result.recordset;
 
     return res.json({
       success: true,
       count: customers.length,
-      customers,
+      customers
     });
   } catch (error) {
     console.error("Get customers error:", error);
 
     return res.status(500).json({
       success: false,
-      message: "Unable to load customers.",
+      message: "Unable to load customers."
     });
   }
 };
@@ -156,14 +151,14 @@ exports.createCustomer = async (req, res) => {
     if (!membership) {
       return res.status(403).json({
         success: false,
-        message: "Active restaurant membership not found.",
+        message: "Active restaurant membership not found."
       });
     }
 
     if (!adminRoles.includes(membership.role)) {
       return res.status(403).json({
         success: false,
-        message: "You do not have permission to create customers.",
+        message: "You do not have permission to create customers."
       });
     }
 
@@ -172,7 +167,7 @@ exports.createCustomer = async (req, res) => {
     if (errorMessage) {
       return res.status(400).json({
         success: false,
-        message: errorMessage,
+        message: errorMessage
       });
     }
 
@@ -187,52 +182,67 @@ exports.createCustomer = async (req, res) => {
       state,
       postal_code,
       opening_balance,
-      notes,
+      notes
     } = req.body;
 
-    const [result] = await db.execute(
-      `INSERT INTO customers (
-         restaurant_id,
-         customer_type,
-         customer_name,
-         phone,
-         email,
-         gst_number,
-         address,
-         city,
-         state,
-         postal_code,
-         opening_balance,
-         notes
-       )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        membership.restaurant_id,
-        customer_type || "INDIVIDUAL",
-        customer_name.trim(),
-        phone?.trim() || null,
-        email?.trim() || null,
-        gst_number?.trim() || null,
-        address?.trim() || null,
-        city?.trim() || null,
-        state?.trim() || null,
-        postal_code?.trim() || null,
-        Number(opening_balance ?? 0),
-        notes?.trim() || null,
-      ]
-    );
+    const pool = await getPool();
+
+    const result = await pool.request()
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .input("customerType", sql.NVarChar(20), customer_type || "INDIVIDUAL")
+      .input("customerName", sql.NVarChar(150), customer_name.trim())
+      .input("phone", sql.NVarChar(30), phone?.trim() || null)
+      .input("email", sql.NVarChar(150), email?.trim() || null)
+      .input("gstNumber", sql.NVarChar(20), gst_number?.trim() || null)
+      .input("address", sql.NVarChar(sql.MAX), address?.trim() || null)
+      .input("city", sql.NVarChar(100), city?.trim() || null)
+      .input("state", sql.NVarChar(100), state?.trim() || null)
+      .input("postalCode", sql.NVarChar(20), postal_code?.trim() || null)
+      .input("openingBalance", sql.Decimal(18, 2), Number(opening_balance ?? 0))
+      .input("notes", sql.NVarChar(sql.MAX), notes?.trim() || null)
+      .query(`
+        INSERT INTO customers (
+          restaurant_id,
+          customer_type,
+          customer_name,
+          phone,
+          email,
+          gst_number,
+          address,
+          city,
+          state,
+          postal_code,
+          opening_balance,
+          notes
+        )
+        OUTPUT INSERTED.id
+        VALUES (
+          @restaurantId,
+          @customerType,
+          @customerName,
+          @phone,
+          @email,
+          @gstNumber,
+          @address,
+          @city,
+          @state,
+          @postalCode,
+          @openingBalance,
+          @notes
+        )
+      `);
 
     return res.status(201).json({
       success: true,
       message: "Customer created successfully.",
-      customer_id: result.insertId,
+      customer_id: result.recordset[0].id
     });
   } catch (error) {
     console.error("Create customer error:", error);
 
     return res.status(500).json({
       success: false,
-      message: "Unable to create customer.",
+      message: "Unable to create customer."
     });
   }
 };
@@ -246,14 +256,14 @@ exports.updateCustomer = async (req, res) => {
     if (!membership) {
       return res.status(403).json({
         success: false,
-        message: "Active restaurant membership not found.",
+        message: "Active restaurant membership not found."
       });
     }
 
     if (!adminRoles.includes(membership.role)) {
       return res.status(403).json({
         success: false,
-        message: "You do not have permission to update customers.",
+        message: "You do not have permission to update customers."
       });
     }
 
@@ -262,27 +272,30 @@ exports.updateCustomer = async (req, res) => {
     if (!Number.isSafeInteger(customerId) || customerId <= 0) {
       return res.status(400).json({
         success: false,
-        message: "Invalid customer ID.",
+        message: "Invalid customer ID."
       });
     }
 
-    const [existingRows] = await db.execute(
-      `SELECT *
-       FROM customers
-       WHERE id = ?
-         AND restaurant_id = ?
-       LIMIT 1`,
-      [customerId, membership.restaurant_id]
-    );
+    const pool = await getPool();
 
-    if (existingRows.length === 0) {
+    const existingResult = await pool.request()
+      .input("customerId", sql.BigInt, customerId)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        SELECT TOP (1) *
+        FROM customers
+        WHERE id = @customerId
+          AND restaurant_id = @restaurantId
+      `);
+
+    if (existingResult.recordset.length === 0) {
       return res.status(404).json({
         success: false,
-        message: "Customer not found.",
+        message: "Customer not found."
       });
     }
 
-    const existing = existingRows[0];
+    const existing = existingResult.recordset[0];
 
     // Activate or deactivate customer.
     if (
@@ -294,26 +307,29 @@ exports.updateCustomer = async (req, res) => {
       if (![0, 1, "0", "1", true, false].includes(value)) {
         return res.status(400).json({
           success: false,
-          message: "is_active must be 1 or 0.",
+          message: "is_active must be 1 or 0."
         });
       }
 
       const isActive =
         value === 1 || value === "1" || value === true ? 1 : 0;
 
-      await db.execute(
-        `UPDATE customers
-         SET is_active = ?
-         WHERE id = ?
-           AND restaurant_id = ?`,
-        [isActive, customerId, membership.restaurant_id]
-      );
+      await pool.request()
+        .input("isActive", sql.Bit, isActive)
+        .input("customerId", sql.BigInt, customerId)
+        .input("restaurantId", sql.BigInt, membership.restaurant_id)
+        .query(`
+          UPDATE customers
+          SET is_active = @isActive
+          WHERE id = @customerId
+            AND restaurant_id = @restaurantId
+        `);
 
       return res.json({
         success: true,
         message: isActive
           ? "Customer activated successfully."
-          : "Customer deactivated successfully.",
+          : "Customer deactivated successfully."
       });
     }
 
@@ -330,7 +346,7 @@ exports.updateCustomer = async (req, res) => {
       postal_code: req.body.postal_code ?? existing.postal_code ?? "",
       opening_balance:
         req.body.opening_balance ?? existing.opening_balance ?? 0,
-      notes: req.body.notes ?? existing.notes ?? "",
+      notes: req.body.notes ?? existing.notes ?? ""
     };
 
     const errorMessage = validateCustomer(updated);
@@ -338,52 +354,52 @@ exports.updateCustomer = async (req, res) => {
     if (errorMessage) {
       return res.status(400).json({
         success: false,
-        message: errorMessage,
+        message: errorMessage
       });
     }
 
-    await db.execute(
-      `UPDATE customers
-       SET customer_type = ?,
-           customer_name = ?,
-           phone = ?,
-           email = ?,
-           gst_number = ?,
-           address = ?,
-           city = ?,
-           state = ?,
-           postal_code = ?,
-           opening_balance = ?,
-           notes = ?
-       WHERE id = ?
-         AND restaurant_id = ?`,
-      [
-        updated.customer_type,
-        updated.customer_name.trim(),
-        updated.phone?.trim() || null,
-        updated.email?.trim() || null,
-        updated.gst_number?.trim() || null,
-        updated.address?.trim() || null,
-        updated.city?.trim() || null,
-        updated.state?.trim() || null,
-        updated.postal_code?.trim() || null,
-        Number(updated.opening_balance),
-        updated.notes?.trim() || null,
-        customerId,
-        membership.restaurant_id,
-      ]
-    );
+    await pool.request()
+      .input("customerType", sql.NVarChar(20), updated.customer_type)
+      .input("customerName", sql.NVarChar(150), updated.customer_name.trim())
+      .input("phone", sql.NVarChar(30), updated.phone?.trim() || null)
+      .input("email", sql.NVarChar(150), updated.email?.trim() || null)
+      .input("gstNumber", sql.NVarChar(20), updated.gst_number?.trim() || null)
+      .input("address", sql.NVarChar(sql.MAX), updated.address?.trim() || null)
+      .input("city", sql.NVarChar(100), updated.city?.trim() || null)
+      .input("state", sql.NVarChar(100), updated.state?.trim() || null)
+      .input("postalCode", sql.NVarChar(20), updated.postal_code?.trim() || null)
+      .input("openingBalance", sql.Decimal(18, 2), Number(updated.opening_balance))
+      .input("notes", sql.NVarChar(sql.MAX), updated.notes?.trim() || null)
+      .input("customerId", sql.BigInt, customerId)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        UPDATE customers
+        SET
+          customer_type = @customerType,
+          customer_name = @customerName,
+          phone = @phone,
+          email = @email,
+          gst_number = @gstNumber,
+          address = @address,
+          city = @city,
+          state = @state,
+          postal_code = @postalCode,
+          opening_balance = @openingBalance,
+          notes = @notes
+        WHERE id = @customerId
+          AND restaurant_id = @restaurantId
+      `);
 
     return res.json({
       success: true,
-      message: "Customer updated successfully.",
+      message: "Customer updated successfully."
     });
   } catch (error) {
     console.error("Update customer error:", error);
 
     return res.status(500).json({
       success: false,
-      message: "Unable to update customer.",
+      message: "Unable to update customer."
     });
   }
 };
@@ -398,14 +414,14 @@ exports.deleteCustomer = async (req, res) => {
     if (!membership) {
       return res.status(403).json({
         success: false,
-        message: "Active restaurant membership not found.",
+        message: "Active restaurant membership not found."
       });
     }
 
     if (!adminRoles.includes(membership.role)) {
       return res.status(403).json({
         success: false,
-        message: "You do not have permission to delete customers.",
+        message: "You do not have permission to delete customers."
       });
     }
 
@@ -414,76 +430,85 @@ exports.deleteCustomer = async (req, res) => {
     if (!Number.isSafeInteger(customerId) || customerId <= 0) {
       return res.status(400).json({
         success: false,
-        message: "Invalid customer ID.",
+        message: "Invalid customer ID."
       });
     }
 
-    const [customers] = await db.execute(
-      `SELECT id
-       FROM customers
-       WHERE id = ?
-         AND restaurant_id = ?
-       LIMIT 1`,
-      [customerId, membership.restaurant_id]
-    );
+    const pool = await getPool();
 
-    if (customers.length === 0) {
+    const customerResult = await pool.request()
+      .input("customerId", sql.BigInt, customerId)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        SELECT TOP (1) id
+        FROM customers
+        WHERE id = @customerId
+          AND restaurant_id = @restaurantId
+      `);
+
+    if (customerResult.recordset.length === 0) {
       return res.status(404).json({
         success: false,
-        message: "Customer not found.",
+        message: "Customer not found."
       });
     }
 
     // Permanent deletion.
     if (req.query.permanent === "true") {
-      const [orders] = await db.execute(
-        `SELECT COUNT(*) AS total
-         FROM orders
-         WHERE customer_id = ?
-           AND restaurant_id = ?`,
-        [customerId, membership.restaurant_id]
-      );
+      const ordersResult = await pool.request()
+        .input("customerId", sql.BigInt, customerId)
+        .input("restaurantId", sql.BigInt, membership.restaurant_id)
+        .query(`
+          SELECT COUNT(*) AS total
+          FROM orders
+          WHERE customer_id = @customerId
+            AND restaurant_id = @restaurantId
+        `);
 
-      if (Number(orders[0].total) > 0) {
+      if (Number(ordersResult.recordset[0].total) > 0) {
         return res.status(409).json({
           success: false,
           message:
-            "This customer has linked orders and cannot be permanently deleted. Deactivate the customer instead.",
+            "This customer has linked orders and cannot be permanently deleted. Deactivate the customer instead."
         });
       }
 
-      await db.execute(
-        `DELETE FROM customers
-         WHERE id = ?
-           AND restaurant_id = ?`,
-        [customerId, membership.restaurant_id]
-      );
+      await pool.request()
+        .input("customerId", sql.BigInt, customerId)
+        .input("restaurantId", sql.BigInt, membership.restaurant_id)
+        .query(`
+          DELETE FROM customers
+          WHERE id = @customerId
+            AND restaurant_id = @restaurantId
+        `);
 
       return res.json({
         success: true,
-        message: "Customer permanently deleted.",
+        message: "Customer permanently deleted."
       });
     }
 
     // Normal delete means deactivate.
-    await db.execute(
-      `UPDATE customers
-       SET is_active = 0
-       WHERE id = ?
-         AND restaurant_id = ?`,
-      [customerId, membership.restaurant_id]
-    );
+    await pool.request()
+      .input("customerId", sql.BigInt, customerId)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        UPDATE customers
+        SET is_active = 0
+        WHERE id = @customerId
+          AND restaurant_id = @restaurantId
+      `);
 
     return res.json({
       success: true,
-      message: "Customer deactivated successfully.",
+      message: "Customer deactivated successfully."
     });
   } catch (error) {
     console.error("Delete customer error:", error);
 
     return res.status(500).json({
       success: false,
-      message: "Unable to delete customer.",
+      message: "Unable to delete customer."
     });
   }
 };
@@ -496,7 +521,7 @@ exports.getCustomerOrders = async (req, res) => {
     if (!membership) {
       return res.status(403).json({
         success: false,
-        message: "Active restaurant membership not found.",
+        message: "Active restaurant membership not found."
       });
     }
 
@@ -505,90 +530,101 @@ exports.getCustomerOrders = async (req, res) => {
     if (!Number.isSafeInteger(customerId) || customerId <= 0) {
       return res.status(400).json({
         success: false,
-        message: "Invalid customer ID.",
+        message: "Invalid customer ID."
       });
     }
 
-    const [customers] = await db.execute(
-      `SELECT
-         id,
-         customer_name,
-         customer_type,
-         phone,
-         email,
-         opening_balance,
-         is_active
-       FROM customers
-       WHERE id = ?
-         AND restaurant_id = ?
-       LIMIT 1`,
-      [customerId, membership.restaurant_id]
-    );
+    const pool = await getPool();
 
-    if (customers.length === 0) {
+    const customerResult = await pool.request()
+      .input("customerId", sql.BigInt, customerId)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        SELECT TOP (1)
+          id,
+          customer_name,
+          customer_type,
+          phone,
+          email,
+          opening_balance,
+          is_active
+        FROM customers
+        WHERE id = @customerId
+          AND restaurant_id = @restaurantId
+      `);
+
+    if (customerResult.recordset.length === 0) {
       return res.status(404).json({
         success: false,
-        message: "Customer not found.",
+        message: "Customer not found."
       });
     }
 
-    const [orders] = await db.execute(
-      `SELECT
-         id,
-         order_number,
-         invoice_number,
-         order_type,
-         order_status,
-         payment_status,
-         subtotal,
-         discount_amount,
-         tax_amount,
-         grand_total,
-         amount_paid,
-         balance_due,
-         placed_at,
-         completed_at,
-         created_at
-       FROM orders
-       WHERE customer_id = ?
-         AND restaurant_id = ?
-       ORDER BY created_at DESC`,
-      [customerId, membership.restaurant_id]
-    );
+    const ordersResult = await pool.request()
+      .input("customerId", sql.BigInt, customerId)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        SELECT
+          id,
+          order_number,
+          invoice_number,
+          order_type,
+          order_status,
+          payment_status,
+          subtotal,
+          discount_amount,
+          tax_amount,
+          grand_total,
+          amount_paid,
+          balance_due,
+          placed_at,
+          completed_at,
+          created_at
+        FROM orders
+        WHERE customer_id = @customerId
+          AND restaurant_id = @restaurantId
+        ORDER BY created_at DESC
+      `);
 
-    const [balanceRows] = await db.execute(
-      `SELECT
-         COALESCE(SUM(
-           CASE
-             WHEN order_status <> 'CANCELLED' THEN balance_due
-             ELSE 0
-           END
-         ), 0) AS order_balance_due
-       FROM orders
-       WHERE customer_id = ?
-         AND restaurant_id = ?`,
-      [customerId, membership.restaurant_id]
-    );
+    const balanceResult = await pool.request()
+      .input("customerId", sql.BigInt, customerId)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        SELECT
+          COALESCE(SUM(
+            CASE
+              WHEN order_status <> 'CANCELLED' THEN balance_due
+              ELSE 0
+            END
+          ), 0) AS order_balance_due
+        FROM orders
+        WHERE customer_id = @customerId
+          AND restaurant_id = @restaurantId
+      `);
+
+    const customerRow = customerResult.recordset[0];
+    const orders = ordersResult.recordset;
+    const balanceRow = balanceResult.recordset[0];
 
     const customer = {
-      ...customers[0],
+      ...customerRow,
       outstanding_balance:
-        Number(customers[0].opening_balance || 0) +
-        Number(balanceRows[0].order_balance_due || 0),
+        Number(customerRow.opening_balance || 0) +
+        Number(balanceRow.order_balance_due || 0)
     };
 
     return res.json({
       success: true,
       customer,
       count: orders.length,
-      orders,
+      orders
     });
   } catch (error) {
     console.error("Get customer orders error:", error);
 
     return res.status(500).json({
       success: false,
-      message: "Unable to load customer order history.",
+      message: "Unable to load customer order history."
     });
   }
 };

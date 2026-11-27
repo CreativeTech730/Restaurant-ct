@@ -20,6 +20,7 @@ import Staff from "../Staff/Staff";
 import Reports from "../Reports/Reports";
 import Recipes from "../Recipes/Recipes";
 import FinanceDashboard from "../Finance/FinanceDashboard";
+import NotificationBell from "../../components/NotificationBell";
 
 import {
   LayoutDashboard,
@@ -605,10 +606,7 @@ function Dashboard() {
               <kbd>⌘ K</kbd>
             </div>
 
-            <button className="notification-button" aria-label="Notifications">
-              <Bell size={19} />
-              <span />
-            </button>
+           <NotificationBell onNavigate={handleNavigation} />
 
             {/* User profile */}
             <div className="profile-wrapper">

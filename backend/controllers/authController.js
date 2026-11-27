@@ -2,7 +2,8 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
-const pool = require("../config/db");
+
+const { sql, getPool } = require("../config/sqlServer");
 const { sendEmail } = require("../services/emailService");
 
 function createSlug(value) {
@@ -29,8 +30,27 @@ function setAuthCookie(res, token) {
     secure: process.env.COOKIE_SECURE === "true",
     sameSite: "lax",
     maxAge: 60 * 60 * 1000,
-    path: "/",
+    path: "/"
   });
+}
+
+function clearAuthCookie(res) {
+  res.clearCookie("accessToken", {
+    httpOnly: true,
+    secure: process.env.COOKIE_SECURE === "true",
+    sameSite: "lax",
+    path: "/"
+  });
+}
+
+async function rollbackSafely(transaction) {
+  if (!transaction) return;
+
+  try {
+    await transaction.rollback();
+  } catch (error) {
+    // Transaction may already have been rolled back or committed.
+  }
 }
 
 // REGISTER RESTAURANT OWNER
@@ -40,120 +60,160 @@ exports.register = async (req, res) => {
   if (!name || !email || !password || !restaurantName) {
     return res.status(400).json({
       success: false,
-      message: "Name, email, password and restaurant name are required.",
+      message: "Name, email, password and restaurant name are required."
     });
   }
 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return res.status(400).json({
       success: false,
-      message: "Please enter a valid email address.",
+      message: "Please enter a valid email address."
     });
   }
 
   if (password.length < 8) {
     return res.status(400).json({
       success: false,
-      message: "Password must contain at least 8 characters.",
+      message: "Password must contain at least 8 characters."
     });
   }
 
   if (name.length > 150 || restaurantName.length > 190) {
     return res.status(400).json({
       success: false,
-      message: "Name or restaurant name is too long.",
+      message: "Name or restaurant name is too long."
     });
   }
 
-  let connection;
+  let transaction;
 
   try {
-    connection = await pool.getConnection();
-    await connection.beginTransaction();
+    const pool = await getPool();
 
-    const [existingUsers] = await connection.execute(
-      "SELECT id FROM users WHERE email = ? LIMIT 1",
-      [email.trim().toLowerCase()]
-    );
+    transaction = new sql.Transaction(pool);
+    await transaction.begin();
 
-    if (existingUsers.length > 0) {
-      await connection.rollback();
+    const request = new sql.Request(transaction);
+
+    const existingUsers = await request
+      .input("email", sql.NVarChar(190), email.trim().toLowerCase())
+      .query(`
+        SELECT TOP (1) id
+        FROM users
+        WHERE email = @email
+      `);
+
+    if (existingUsers.recordset.length > 0) {
+      await rollbackSafely(transaction);
+      transaction = null;
 
       return res.status(409).json({
         success: false,
-        message: "An account with this email already exists.",
+        message: "An account with this email already exists."
       });
     }
 
     const passwordHash = await bcrypt.hash(password, 12);
 
-    const [userResult] = await connection.execute(
-      `INSERT INTO users (name, email, phone, password_hash)
-       VALUES (?, ?, ?, ?)`,
-      [
-        name.trim(),
-        email.trim().toLowerCase(),
-        phone ? phone.trim() : null,
-        passwordHash,
-      ]
-    );
+    const userResult = await new sql.Request(transaction)
+      .input("name", sql.NVarChar(150), name.trim())
+      .input("email", sql.NVarChar(190), email.trim().toLowerCase())
+      .input("phone", sql.NVarChar(30), phone ? phone.trim() : null)
+      .input("passwordHash", sql.NVarChar(255), passwordHash)
+      .query(`
+        INSERT INTO users (
+          name,
+          email,
+          phone,
+          password_hash
+        )
+        OUTPUT INSERTED.id
+        VALUES (
+          @name,
+          @email,
+          @phone,
+          @passwordHash
+        )
+      `);
+
+    const userId = userResult.recordset[0].id;
 
     const slug = createSlug(restaurantName);
 
-    const [restaurantResult] = await connection.execute(
-      `INSERT INTO restaurants
-       (legal_name, display_name, slug, email, phone)
-       VALUES (?, ?, ?, ?, ?)`,
-      [
-        restaurantName.trim(),
-        restaurantName.trim(),
-        slug,
-        email.trim().toLowerCase(),
-        phone ? phone.trim() : null,
-      ]
-    );
+    const restaurantResult = await new sql.Request(transaction)
+      .input("legalName", sql.NVarChar(190), restaurantName.trim())
+      .input("displayName", sql.NVarChar(150), restaurantName.trim())
+      .input("slug", sql.NVarChar(190), slug)
+      .input("email", sql.NVarChar(190), email.trim().toLowerCase())
+      .input("phone", sql.NVarChar(30), phone ? phone.trim() : null)
+      .query(`
+        INSERT INTO restaurants (
+          legal_name,
+          display_name,
+          slug,
+          email,
+          phone
+        )
+        OUTPUT INSERTED.id
+        VALUES (
+          @legalName,
+          @displayName,
+          @slug,
+          @email,
+          @phone
+        )
+      `);
 
-    await connection.execute(
-      `INSERT INTO restaurant_memberships
-       (restaurant_id, user_id, role, status)
-       VALUES (?, ?, 'owner', 'active')`,
-      [restaurantResult.insertId, userResult.insertId]
-    );
+    const restaurantId = restaurantResult.recordset[0].id;
 
-    await connection.commit();
+    await new sql.Request(transaction)
+      .input("restaurantId", sql.BigInt, restaurantId)
+      .input("userId", sql.BigInt, userId)
+      .query(`
+        INSERT INTO restaurant_memberships (
+          restaurant_id,
+          user_id,
+          role,
+          status
+        )
+        VALUES (
+          @restaurantId,
+          @userId,
+          'owner',
+          'active'
+        )
+      `);
 
-    const token = createToken(userResult.insertId);
+    await transaction.commit();
+    transaction = null;
+
+    const token = createToken(userId);
     setAuthCookie(res, token);
 
     return res.status(201).json({
       success: true,
       message: "Restaurant registered successfully.",
       user: {
-        id: userResult.insertId,
+        id: userId,
         name: name.trim(),
-        email: email.trim().toLowerCase(),
+        email: email.trim().toLowerCase()
       },
       restaurant: {
-        id: restaurantResult.insertId,
+        id: restaurantId,
         name: restaurantName.trim(),
-        slug,
-      },
+        slug
+      }
     });
+
   } catch (error) {
-    if (connection) {
-      await connection.rollback();
-    }
+    await rollbackSafely(transaction);
 
     console.error("Registration error:", error.message);
 
     return res.status(500).json({
       success: false,
-      message: "Unable to register restaurant. Please try again.",
+      message: "Unable to register restaurant. Please try again."
     });
-  } finally {
-    if (connection) {
-      connection.release();
-    }
   }
 };
 
@@ -164,32 +224,39 @@ exports.login = async (req, res) => {
   if (!email || !password) {
     return res.status(400).json({
       success: false,
-      message: "Email and password are required.",
+      message: "Email and password are required."
     });
   }
 
   try {
-    const [users] = await pool.execute(
-      `SELECT id, name, email, password_hash, is_active
-       FROM users
-       WHERE email = ?
-       LIMIT 1`,
-      [email.trim().toLowerCase()]
-    );
+    const pool = await getPool();
 
-    if (users.length === 0) {
+    const userResult = await pool.request()
+      .input("email", sql.NVarChar(190), email.trim().toLowerCase())
+      .query(`
+        SELECT TOP (1)
+          id,
+          name,
+          email,
+          password_hash,
+          is_active
+        FROM users
+        WHERE email = @email
+      `);
+
+    if (userResult.recordset.length === 0) {
       return res.status(401).json({
         success: false,
-        message: "Invalid email or password.",
+        message: "Invalid email or password."
       });
     }
 
-    const user = users[0];
+    const user = userResult.recordset[0];
 
     if (!user.is_active) {
       return res.status(403).json({
         success: false,
-        message: "This account is inactive.",
+        message: "This account is inactive."
       });
     }
 
@@ -201,31 +268,34 @@ exports.login = async (req, res) => {
     if (!passwordMatches) {
       return res.status(401).json({
         success: false,
-        message: "Invalid email or password.",
+        message: "Invalid email or password."
       });
     }
 
-    const [memberships] = await pool.execute(
-      `SELECT
-         rm.restaurant_id,
-         rm.role,
-         rm.branch_id,
-         r.display_name AS restaurant_name,
-         r.slug AS restaurant_slug
-       FROM restaurant_memberships rm
-       INNER JOIN restaurants r
-         ON r.id = rm.restaurant_id
-       WHERE rm.user_id = ?
-         AND rm.status = 'active'
-         AND r.status IN ('trial', 'active')
-       ORDER BY rm.id ASC`,
-      [user.id]
-    );
+    const membershipResult = await pool.request()
+      .input("userId", sql.BigInt, user.id)
+      .query(`
+        SELECT
+          rm.restaurant_id,
+          rm.role,
+          rm.branch_id,
+          r.display_name AS restaurant_name,
+          r.slug AS restaurant_slug
+        FROM restaurant_memberships rm
+        INNER JOIN restaurants r
+          ON r.id = rm.restaurant_id
+        WHERE rm.user_id = @userId
+          AND rm.status = 'active'
+          AND r.status IN ('trial', 'active')
+        ORDER BY rm.id ASC
+      `);
+
+    const memberships = membershipResult.recordset;
 
     if (memberships.length === 0) {
       return res.status(403).json({
         success: false,
-        message: "No active restaurant access is assigned to this account.",
+        message: "No active restaurant access is assigned to this account."
       });
     }
 
@@ -238,16 +308,17 @@ exports.login = async (req, res) => {
       user: {
         id: user.id,
         name: user.name,
-        email: user.email,
+        email: user.email
       },
-      memberships,
+      memberships
     });
+
   } catch (error) {
     console.error("Login error:", error.message);
 
     return res.status(500).json({
       success: false,
-      message: "Unable to log in. Please try again.",
+      message: "Unable to log in. Please try again."
     });
   }
 };
@@ -255,64 +326,67 @@ exports.login = async (req, res) => {
 // CURRENT LOGGED-IN USER
 exports.me = async (req, res) => {
   try {
-    const [users] = await pool.execute(
-      `SELECT id, name, email, phone
-       FROM users
-       WHERE id = ?
-       LIMIT 1`,
-      [req.user.userId]
-    );
+    const pool = await getPool();
 
-    if (users.length === 0) {
+    const userResult = await pool.request()
+      .input("userId", sql.BigInt, req.user.userId)
+      .query(`
+        SELECT
+          id,
+          name,
+          email,
+          phone
+        FROM users
+        WHERE id = @userId
+      `);
+
+    if (userResult.recordset.length === 0) {
       return res.status(404).json({
         success: false,
-        message: "User not found.",
+        message: "User not found."
       });
     }
 
-    const [memberships] = await pool.execute(
-      `SELECT
-         rm.restaurant_id,
-         rm.role,
-         rm.branch_id,
-         r.display_name AS restaurant_name,
-         r.slug AS restaurant_slug
-       FROM restaurant_memberships rm
-       INNER JOIN restaurants r
-         ON r.id = rm.restaurant_id
-       WHERE rm.user_id = ?
-         AND rm.status = 'active'
-         AND r.status IN ('trial', 'active')`,
-      [req.user.userId]
-    );
+    const membershipResult = await pool.request()
+      .input("userId", sql.BigInt, req.user.userId)
+      .query(`
+        SELECT
+          rm.restaurant_id,
+          rm.role,
+          rm.branch_id,
+          r.display_name AS restaurant_name,
+          r.slug AS restaurant_slug
+        FROM restaurant_memberships rm
+        INNER JOIN restaurants r
+          ON r.id = rm.restaurant_id
+        WHERE rm.user_id = @userId
+          AND rm.status = 'active'
+          AND r.status IN ('trial', 'active')
+      `);
 
     return res.json({
       success: true,
-      user: users[0],
-      memberships,
+      user: userResult.recordset[0],
+      memberships: membershipResult.recordset
     });
+
   } catch (error) {
     console.error("User lookup error:", error.message);
 
     return res.status(500).json({
       success: false,
-      message: "Unable to retrieve account.",
+      message: "Unable to retrieve account."
     });
   }
 };
 
 // LOGOUT
 exports.logout = (req, res) => {
-  res.clearCookie("accessToken", {
-    httpOnly: true,
-    secure: process.env.COOKIE_SECURE === "true",
-    sameSite: "lax",
-    path: "/",
-  });
+  clearAuthCookie(res);
 
   return res.json({
     success: true,
-    message: "Logged out successfully.",
+    message: "Logged out successfully."
   });
 };
 
@@ -323,52 +397,73 @@ exports.checkResetEmail = async (req, res) => {
   if (!email || !email.trim()) {
     return res.status(400).json({
       success: false,
-      message: "Email address is required.",
+      message: "Email address is required."
     });
   }
 
   const normalizedEmail = email.trim().toLowerCase();
 
   try {
-    const [users] = await pool.execute(
-      `SELECT id, email, name
-       FROM users
-       WHERE email = ? AND is_active = 1
-       LIMIT 1`,
-      [normalizedEmail]
-    );
+    const pool = await getPool();
 
-    if (users.length === 0) {
+    const userResult = await pool.request()
+      .input("email", sql.NVarChar(190), normalizedEmail)
+      .query(`
+        SELECT TOP (1)
+          id,
+          email,
+          name
+        FROM users
+        WHERE email = @email
+          AND is_active = 1
+      `);
+
+    if (userResult.recordset.length === 0) {
       return res.status(404).json({
         success: false,
-        message: "This email is not registered.",
+        message: "This email is not registered."
       });
     }
 
-    const user = users[0];
+    const user = userResult.recordset[0];
 
-    // Generate a secure 6-digit OTP
     const otp = crypto.randomInt(100000, 1000000).toString();
 
-    // Hash OTP before storing
     const otpHash = crypto
       .createHash("sha256")
       .update(otp)
       .digest("hex");
 
-    // Remove previous OTPs for this user
-    await pool.execute(
-      `DELETE FROM password_reset_otps WHERE user_id = ?`,
-      [user.id]
-    );
+    await pool.request()
+      .input("userId", sql.BigInt, user.id)
+      .query(`
+        DELETE FROM password_reset_otps
+        WHERE user_id = @userId
+      `);
 
-    // Save OTP hash with 5-minute expiry
-    const [insertResult] = await pool.execute(
-      `INSERT INTO password_reset_otps
-       (user_id, email, otp_hash, expires_at, attempts)
-       VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE), 0)`,
-      [user.id, user.email, otpHash]
-    );
+    const insertResult = await pool.request()
+      .input("userId", sql.BigInt, user.id)
+      .input("email", sql.NVarChar(190), user.email)
+      .input("otpHash", sql.NVarChar(255), otpHash)
+      .query(`
+        INSERT INTO password_reset_otps (
+          user_id,
+          email,
+          otp_hash,
+          expires_at,
+          attempts
+        )
+        OUTPUT INSERTED.id
+        VALUES (
+          @userId,
+          @email,
+          @otpHash,
+          DATEADD(MINUTE, 10, SYSDATETIME()),
+          0
+        )
+      `);
+
+    const otpId = insertResult.recordset[0].id;
 
     try {
       await sendEmail({
@@ -383,34 +478,38 @@ exports.checkResetEmail = async (req, res) => {
             <div style="font-size: 32px; font-weight: bold; letter-spacing: 8px; padding: 16px 0; color: #111827;">
               ${otp}
             </div>
-            <p>This OTP expires in <strong>5 minutes</strong>.</p>
+            <p>This OTP expires in <strong>10 minutes</strong>.</p>
             <p>If you did not request this password reset, please ignore this email.</p>
             <hr />
             <p style="font-size: 12px; color: #6b7280;">
               This is an automated email. Please do not reply.
             </p>
           </div>
-        `,
+        `
       });
+
     } catch (emailError) {
-      await pool.execute(
-        `DELETE FROM password_reset_otps WHERE id = ?`,
-        [insertResult.insertId]
-      );
+      await pool.request()
+        .input("otpId", sql.Int, otpId)
+        .query(`
+          DELETE FROM password_reset_otps
+          WHERE id = @otpId
+        `);
 
       throw emailError;
     }
 
     return res.status(200).json({
       success: true,
-      message: "OTP sent successfully to your registered email.",
+      message: "OTP sent successfully to your registered email."
     });
+
   } catch (error) {
     console.error("Password reset OTP error:", error.message);
 
     return res.status(500).json({
       success: false,
-      message: "Unable to send OTP. Please try again later.",
+      message: "Unable to send OTP. Please try again later."
     });
   }
 };
@@ -422,7 +521,7 @@ exports.verifyResetOTP = async (req, res) => {
   if (!email || !otp) {
     return res.status(400).json({
       success: false,
-      message: "Email and OTP are required.",
+      message: "Email and OTP are required."
     });
   }
 
@@ -432,199 +531,65 @@ exports.verifyResetOTP = async (req, res) => {
   if (!/^\d{6}$/.test(normalizedOTP)) {
     return res.status(400).json({
       success: false,
-      message: "Please enter a valid 6-digit OTP.",
+      message: "Please enter a valid 6-digit OTP."
     });
   }
 
   try {
-    const [records] = await pool.execute(
-      `SELECT id, user_id, otp_hash, expires_at, attempts, verified_at
-       FROM password_reset_otps
-       WHERE email = ?
-       ORDER BY created_at DESC
-       LIMIT 1`,
-      [normalizedEmail]
-    );
+    const pool = await getPool();
 
-    if (records.length === 0) {
+    const result = await pool.request()
+      .input("email", sql.NVarChar(190), normalizedEmail)
+      .query(`
+        SELECT TOP (1)
+          id,
+          user_id,
+          otp_hash,
+          expires_at,
+          attempts,
+          verified_at
+        FROM password_reset_otps
+        WHERE email = @email
+        ORDER BY created_at DESC, id DESC
+      `);
+
+    if (result.recordset.length === 0) {
       return res.status(400).json({
         success: false,
-        message: "OTP not found. Please request a new OTP.",
+        message: "OTP not found. Please request a new OTP."
       });
     }
 
-    const resetRecord = records[0];
+    const resetRecord = result.recordset[0];
 
     if (resetRecord.verified_at) {
       return res.status(400).json({
         success: false,
-        message: "OTP has already been verified.",
+        message: "OTP has already been verified."
       });
     }
 
     if (resetRecord.attempts >= 5) {
       return res.status(429).json({
         success: false,
-        message: "Too many incorrect attempts. Please request a new OTP.",
+        message: "Too many incorrect attempts. Please request a new OTP."
       });
     }
 
-    // Check expiry
-    const [expiryCheck] = await pool.execute(
-      `SELECT (expires_at <= NOW()) AS expired
-       FROM password_reset_otps
-       WHERE id = ?
-       LIMIT 1`,
-      [resetRecord.id]
-    );
-
-    if (expiryCheck[0].expired) {
-      await pool.execute(
-        `DELETE FROM password_reset_otps WHERE id = ?`,
-        [resetRecord.id]
-      );
-
-      return res.status(400).json({
-        success: false,
-        message: "OTP has expired. Please request a new OTP.",
-      });
-    }
-
-    // Hash the submitted OTP
-    const submittedHash = crypto
-      .createHash("sha256")
-      .update(normalizedOTP)
-      .digest("hex");
-
-    const storedHash = resetRecord.otp_hash;
-
-    // Constant-time comparison
-    const submittedBuffer = Buffer.from(submittedHash, "hex");
-    const storedBuffer = Buffer.from(storedHash, "hex");
-
-    const isMatch =
-      submittedBuffer.length === storedBuffer.length &&
-      crypto.timingSafeEqual(submittedBuffer, storedBuffer);
-
-    if (!isMatch) {
-      await pool.execute(
-        `UPDATE password_reset_otps
-         SET attempts = attempts + 1
-         WHERE id = ?`,
-        [resetRecord.id]
-      );
-
-      return res.status(400).json({
-        success: false,
-        message: "Incorrect OTP. Please try again.",
-      });
-    }
-
-    // OTP verified successfully
-    await pool.execute(
-      `UPDATE password_reset_otps
-       SET verified_at = NOW()
-       WHERE id = ?`,
-      [resetRecord.id]
-    );
-
-    return res.status(200).json({
-      success: true,
-      message: "OTP verified successfully.",
-    });
-  } catch (error) {
-    console.error("OTP verification error:", error.message);
-
-    return res.status(500).json({
-      success: false,
-      message: "Unable to verify OTP. Please try again.",
-    });
-  }
-};
-
-// RESET PASSWORD
-exports.resetPassword = async (req, res) => {
-  const { email, otp, newPassword } = req.body;
-
-  if (!email || !otp || !newPassword) {
-    return res.status(400).json({
-      success: false,
-      message: "Email, OTP and new password are required.",
-    });
-  }
-
-  const normalizedEmail = email.trim().toLowerCase();
-  const normalizedOTP = String(otp).trim();
-
-  if (!/^\d{6}$/.test(normalizedOTP)) {
-    return res.status(400).json({
-      success: false,
-      message: "Invalid OTP format.",
-    });
-  }
-
-  if (typeof newPassword !== "string" || newPassword.length < 8) {
-    return res.status(400).json({
-      success: false,
-      message: "Password must contain at least 8 characters.",
-    });
-  }
-
-  let connection;
-
-  try {
-    connection = await pool.getConnection();
-    await connection.beginTransaction();
-
-    // Lock the OTP record while resetting the password
-    const [records] = await connection.execute(
-      `SELECT id, user_id, otp_hash, expires_at, attempts, verified_at
-       FROM password_reset_otps
-       WHERE email = ?
-       ORDER BY created_at DESC
-       LIMIT 1
-       FOR UPDATE`,
-      [normalizedEmail]
-    );
-
-    if (records.length === 0) {
-      await connection.rollback();
-
-      return res.status(400).json({
-        success: false,
-        message: "Password reset session not found. Request a new OTP.",
-      });
-    }
-
-    const resetRecord = records[0];
-
-    // OTP must have been verified previously
-    if (!resetRecord.verified_at) {
-      await connection.rollback();
-
-      return res.status(403).json({
-        success: false,
-        message: "Please verify your OTP before resetting your password.",
-      });
-    }
-
-    // OTP must not have expired
     if (new Date(resetRecord.expires_at) <= new Date()) {
-      await connection.execute(
-        `DELETE FROM password_reset_otps
-         WHERE id = ?`,
-        [resetRecord.id]
-      );
-
-      await connection.commit();
+      await pool.request()
+        .input("otpId", sql.Int, resetRecord.id)
+        .query(`
+          DELETE FROM password_reset_otps
+          WHERE id = @otpId
+        `);
 
       return res.status(400).json({
         success: false,
-        message: "OTP has expired. Please request a new OTP.",
+        message: "OTP has expired. Please request a new OTP."
       });
     }
 
-    // Validate OTP again during password reset
     const submittedHash = crypto
       .createHash("sha256")
       .update(normalizedOTP)
@@ -638,62 +603,202 @@ exports.resetPassword = async (req, res) => {
       crypto.timingSafeEqual(submittedBuffer, storedBuffer);
 
     if (!isMatch) {
-      await connection.rollback();
+      await pool.request()
+        .input("otpId", sql.Int, resetRecord.id)
+        .query(`
+          UPDATE password_reset_otps
+          SET attempts = attempts + 1
+          WHERE id = @otpId
+        `);
 
       return res.status(400).json({
         success: false,
-        message: "OTP verification failed. Please verify again.",
+        message: "Incorrect OTP. Please try again."
       });
     }
 
-    // Hash new password
-    const passwordHash = await bcrypt.hash(newPassword, 12);
-
-    // Update the user's password
-    const [updateResult] = await connection.execute(
-      `UPDATE users
-       SET password_hash = ?
-       WHERE id = ?
-         AND is_active = 1`,
-      [passwordHash, resetRecord.user_id]
-    );
-
-    if (updateResult.affectedRows === 0) {
-      await connection.rollback();
-
-      return res.status(400).json({
-        success: false,
-        message: "Unable to reset password for this account.",
-      });
-    }
-
-    // Delete OTP so it cannot be reused
-    await connection.execute(
-      `DELETE FROM password_reset_otps
-       WHERE id = ?`,
-      [resetRecord.id]
-    );
-
-    await connection.commit();
+    await pool.request()
+      .input("otpId", sql.Int, resetRecord.id)
+      .query(`
+        UPDATE password_reset_otps
+        SET verified_at = SYSDATETIME()
+        WHERE id = @otpId
+      `);
 
     return res.status(200).json({
       success: true,
-      message: "Password reset successfully. You can now log in.",
+      message: "OTP verified successfully."
     });
+
   } catch (error) {
-    if (connection) {
-      await connection.rollback();
+    console.error("OTP verification error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to verify OTP. Please try again."
+    });
+  }
+};
+
+// RESET PASSWORD
+exports.resetPassword = async (req, res) => {
+  const { email, otp, newPassword } = req.body;
+
+  if (!email || !otp || !newPassword) {
+    return res.status(400).json({
+      success: false,
+      message: "Email, OTP and new password are required."
+    });
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+  const normalizedOTP = String(otp).trim();
+
+  if (!/^\d{6}$/.test(normalizedOTP)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid OTP format."
+    });
+  }
+
+  if (typeof newPassword !== "string" || newPassword.length < 8) {
+    return res.status(400).json({
+      success: false,
+      message: "Password must contain at least 8 characters."
+    });
+  }
+
+  let transaction;
+
+  try {
+    const pool = await getPool();
+
+    transaction = new sql.Transaction(pool);
+    await transaction.begin();
+
+    const result = await new sql.Request(transaction)
+      .input("email", sql.NVarChar(190), normalizedEmail)
+      .query(`
+        SELECT TOP (1)
+          id,
+          user_id,
+          otp_hash,
+          expires_at,
+          attempts,
+          verified_at
+        FROM password_reset_otps WITH (UPDLOCK, ROWLOCK)
+        WHERE email = @email
+        ORDER BY created_at DESC, id DESC
+      `);
+
+    if (result.recordset.length === 0) {
+      await rollbackSafely(transaction);
+      transaction = null;
+
+      return res.status(400).json({
+        success: false,
+        message: "Password reset session not found. Request a new OTP."
+      });
     }
+
+    const resetRecord = result.recordset[0];
+
+    if (!resetRecord.verified_at) {
+      await rollbackSafely(transaction);
+      transaction = null;
+
+      return res.status(403).json({
+        success: false,
+        message: "Please verify your OTP before resetting your password."
+      });
+    }
+
+    if (new Date(resetRecord.expires_at) <= new Date()) {
+      await new sql.Request(transaction)
+        .input("otpId", sql.Int, resetRecord.id)
+        .query(`
+          DELETE FROM password_reset_otps
+          WHERE id = @otpId
+        `);
+
+      await transaction.commit();
+      transaction = null;
+
+      return res.status(400).json({
+        success: false,
+        message: "OTP has expired. Please request a new OTP."
+      });
+    }
+
+    const submittedHash = crypto
+      .createHash("sha256")
+      .update(normalizedOTP)
+      .digest("hex");
+
+    const submittedBuffer = Buffer.from(submittedHash, "hex");
+    const storedBuffer = Buffer.from(resetRecord.otp_hash, "hex");
+
+    const isMatch =
+      submittedBuffer.length === storedBuffer.length &&
+      crypto.timingSafeEqual(submittedBuffer, storedBuffer);
+
+    if (!isMatch) {
+      await rollbackSafely(transaction);
+      transaction = null;
+
+      return res.status(400).json({
+        success: false,
+        message: "OTP verification failed. Please verify again."
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+
+    const updateResult = await new sql.Request(transaction)
+      .input("passwordHash", sql.NVarChar(255), passwordHash)
+      .input("userId", sql.BigInt, resetRecord.user_id)
+      .query(`
+        UPDATE users
+        SET
+          password_hash = @passwordHash,
+          updated_at = SYSDATETIME()
+        WHERE id = @userId
+          AND is_active = 1
+      `);
+
+    if (updateResult.rowsAffected[0] === 0) {
+      await rollbackSafely(transaction);
+      transaction = null;
+
+      return res.status(400).json({
+        success: false,
+        message: "Unable to reset password for this account."
+      });
+    }
+
+    await new sql.Request(transaction)
+      .input("otpId", sql.Int, resetRecord.id)
+      .query(`
+        DELETE FROM password_reset_otps
+        WHERE id = @otpId
+      `);
+
+    await transaction.commit();
+    transaction = null;
+
+    return res.status(200).json({
+      success: true,
+      message: "Password reset successfully. You can now log in."
+    });
+
+  } catch (error) {
+    await rollbackSafely(transaction);
 
     console.error("Password reset error:", error.message);
 
     return res.status(500).json({
       success: false,
-      message: "Unable to reset password. Please try again.",
+      message: "Unable to reset password. Please try again."
     });
-  } finally {
-    if (connection) {
-      connection.release();
-    }
   }
 };

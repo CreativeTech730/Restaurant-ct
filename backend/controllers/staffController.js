@@ -1,21 +1,24 @@
 
-const db = require("../config/db");
+const { sql, getPool } = require("../config/sqlServer");
 const bcrypt = require("bcryptjs");
 
 const managementRoles = ["owner", "admin", "manager"];
 const staffRoles = ["manager", "cashier", "kitchen", "staff"];
 
 async function getMembership(userId) {
-  const [rows] = await db.execute(
-    `SELECT restaurant_id, branch_id, role
-     FROM restaurant_memberships
-     WHERE user_id = ? AND status = 'active'
-     ORDER BY id ASC
-     LIMIT 1`,
-    [userId]
-  );
+  const pool = await getPool();
 
-  return rows[0] || null;
+  const result = await pool.request()
+    .input("userId", sql.BigInt, userId)
+    .query(`
+      SELECT TOP (1) restaurant_id, branch_id, role
+      FROM restaurant_memberships
+      WHERE user_id = @userId
+        AND status = 'active'
+      ORDER BY id ASC
+    `);
+
+  return result.recordset[0] || null;
 }
 
 function canManageRole(actorRole, targetRole) {
@@ -30,15 +33,20 @@ function canManageRole(actorRole, targetRole) {
 }
 
 async function validateBranch(restaurantId, branchId) {
-  const [rows] = await db.execute(
-    `SELECT id
-     FROM branches
-     WHERE id = ? AND restaurant_id = ? AND is_active = 1
-     LIMIT 1`,
-    [branchId, restaurantId]
-  );
+  const pool = await getPool();
 
-  return rows.length > 0;
+  const result = await pool.request()
+    .input("branchId", sql.BigInt, branchId)
+    .input("restaurantId", sql.BigInt, restaurantId)
+    .query(`
+      SELECT TOP (1) id
+      FROM branches
+      WHERE id = @branchId
+        AND restaurant_id = @restaurantId
+        AND is_active = 1
+    `);
+
+  return result.recordset.length > 0;
 }
 
 function validId(value) {
@@ -58,7 +66,12 @@ exports.getStaff = async (req, res) => {
       });
     }
 
-    let sql = `
+    const pool = await getPool();
+    const request = pool.request();
+
+    request.input("restaurantId", sql.BigInt, membership.restaurant_id);
+
+    let query = `
       SELECT
         u.id AS user_id,
         u.name,
@@ -76,21 +89,20 @@ exports.getStaff = async (req, res) => {
       LEFT JOIN branches b
         ON b.id = rm.branch_id
        AND b.restaurant_id = rm.restaurant_id
-      WHERE rm.restaurant_id = ?
+      WHERE rm.restaurant_id = @restaurantId
         AND rm.role <> 'owner'
     `;
 
-    const params = [membership.restaurant_id];
-
     // Branch-level managers can only see their own branch.
     if (membership.role === "manager" && membership.branch_id) {
-      sql += " AND rm.branch_id = ?";
-      params.push(membership.branch_id);
+      request.input("branchId", sql.BigInt, membership.branch_id);
+      query += " AND rm.branch_id = @branchId";
     }
 
-    sql += " ORDER BY u.name ASC";
+    query += " ORDER BY u.name ASC";
 
-    const [staff] = await db.execute(sql, params);
+    const result = await request.query(query);
+    const staff = result.recordset;
 
     return res.json({
       success: true,
@@ -99,6 +111,7 @@ exports.getStaff = async (req, res) => {
     });
   } catch (error) {
     console.error("Get staff error:", error);
+
     return res.status(500).json({
       success: false,
       message: "Unable to load staff."
@@ -108,7 +121,7 @@ exports.getStaff = async (req, res) => {
 
 // POST /api/staff
 exports.createStaff = async (req, res) => {
-  let connection;
+  let transaction;
 
   try {
     const membership = await getMembership(req.user.userId);
@@ -208,13 +221,17 @@ exports.createStaff = async (req, res) => {
     }
 
     const normalizedEmail = email.trim().toLowerCase();
+    const pool = await getPool();
 
-    const [existingUsers] = await db.execute(
-      "SELECT id FROM users WHERE email = ? LIMIT 1",
-      [normalizedEmail]
-    );
+    const existingUsers = await pool.request()
+      .input("email", sql.NVarChar(190), normalizedEmail)
+      .query(`
+        SELECT TOP (1) id
+        FROM users
+        WHERE email = @email
+      `);
 
-    if (existingUsers.length > 0) {
+    if (existingUsers.recordset.length > 0) {
       return res.status(409).json({
         success: false,
         message: "This email address is already registered."
@@ -223,47 +240,70 @@ exports.createStaff = async (req, res) => {
 
     const passwordHash = await bcrypt.hash(password, 12);
 
-    connection = await db.getConnection();
-    await connection.beginTransaction();
+    transaction = new sql.Transaction(pool);
+    await transaction.begin();
 
-    const [userResult] = await connection.execute(
-      `INSERT INTO users (name, email, phone, password_hash)
-       VALUES (?, ?, ?, ?)`,
-      [
-        name.trim(),
-        normalizedEmail,
-        phone?.trim() || null,
-        passwordHash
-      ]
-    );
+    try {
+      const userResult = await new sql.Request(transaction)
+        .input("name", sql.NVarChar(150), name.trim())
+        .input("email", sql.NVarChar(190), normalizedEmail)
+        .input("phone", sql.NVarChar(30), phone?.trim() || null)
+        .input("passwordHash", sql.NVarChar(255), passwordHash)
+        .query(`
+          INSERT INTO users (
+            name,
+            email,
+            phone,
+            password_hash
+          )
+          OUTPUT INSERTED.id
+          VALUES (
+            @name,
+            @email,
+            @phone,
+            @passwordHash
+          )
+        `);
 
-    const userId = userResult.insertId;
+      const userId = userResult.recordset[0].id;
 
-    await connection.execute(
-      `INSERT INTO restaurant_memberships
-       (restaurant_id, user_id, branch_id, role, status)
-       VALUES (?, ?, ?, ?, 'active')`,
-      [
-        membership.restaurant_id,
-        userId,
-        branchId,
-        role
-      ]
-    );
+      await new sql.Request(transaction)
+        .input("restaurantId", sql.BigInt, membership.restaurant_id)
+        .input("userId", sql.BigInt, userId)
+        .input("branchId", sql.BigInt, branchId)
+        .input("role", sql.NVarChar(50), role)
+        .query(`
+          INSERT INTO restaurant_memberships (
+            restaurant_id,
+            user_id,
+            branch_id,
+            role,
+            status
+          )
+          VALUES (
+            @restaurantId,
+            @userId,
+            @branchId,
+            @role,
+            'active'
+          )
+        `);
 
-    await connection.commit();
+      await transaction.commit();
 
-    return res.status(201).json({
-      success: true,
-      message: "Staff member created successfully.",
-      user_id: userId
-    });
+      return res.status(201).json({
+        success: true,
+        message: "Staff member created successfully.",
+        user_id: userId
+      });
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
+    }
   } catch (error) {
-    if (connection) await connection.rollback();
-
     console.error("Create staff error:", error);
 
-    if (error.code === "ER_DUP_ENTRY") {
+    if ([2601, 2627].includes(error.number)) {
       return res.status(409).json({
         success: false,
         message: "This email or staff membership already exists."
@@ -274,8 +314,6 @@ exports.createStaff = async (req, res) => {
       success: false,
       message: "Unable to create staff member."
     });
-  } finally {
-    if (connection) connection.release();
   }
 };
 
@@ -300,31 +338,34 @@ exports.updateStaff = async (req, res) => {
       });
     }
 
-    const [rows] = await db.execute(
-      `SELECT
-         rm.id AS membership_id,
-         rm.user_id,
-         rm.branch_id,
-         rm.role,
-         rm.status,
-         u.name,
-         u.phone
-       FROM restaurant_memberships rm
-       INNER JOIN users u ON u.id = rm.user_id
-       WHERE rm.user_id = ?
-         AND rm.restaurant_id = ?
-       LIMIT 1`,
-      [userId, membership.restaurant_id]
-    );
+    const pool = await getPool();
 
-    if (!rows.length || rows[0].role === "owner") {
+    const result = await pool.request()
+      .input("userId", sql.BigInt, userId)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        SELECT TOP (1)
+          rm.id AS membership_id,
+          rm.user_id,
+          rm.branch_id,
+          rm.role,
+          rm.status,
+          u.name,
+          u.phone
+        FROM restaurant_memberships rm
+        INNER JOIN users u ON u.id = rm.user_id
+        WHERE rm.user_id = @userId
+          AND rm.restaurant_id = @restaurantId
+      `);
+
+    if (!result.recordset.length || result.recordset[0].role === "owner") {
       return res.status(404).json({
         success: false,
         message: "Staff member not found."
       });
     }
 
-    const existing = rows[0];
+    const existing = result.recordset[0];
 
     if (
       membership.role === "manager" &&
@@ -401,24 +442,40 @@ exports.updateStaff = async (req, res) => {
       });
     }
 
-    await db.execute(
-      `UPDATE users
-       SET name = ?, phone = ?
-       WHERE id = ?`,
-      [name.trim(), phone?.trim() || null, userId]
-    );
+    // Update user and membership together.
+    const transaction = new sql.Transaction(pool);
+    await transaction.begin();
 
-    await db.execute(
-      `UPDATE restaurant_memberships
-       SET role = ?, branch_id = ?
-       WHERE id = ? AND restaurant_id = ?`,
-      [
-        role,
-        branchId,
-        existing.membership_id,
-        membership.restaurant_id
-      ]
-    );
+    try {
+      await new sql.Request(transaction)
+        .input("name", sql.NVarChar(150), name.trim())
+        .input("phone", sql.NVarChar(30), phone?.trim() || null)
+        .input("userId", sql.BigInt, userId)
+        .query(`
+          UPDATE users
+          SET name = @name,
+              phone = @phone
+          WHERE id = @userId
+        `);
+
+      await new sql.Request(transaction)
+        .input("role", sql.NVarChar(50), role)
+        .input("branchId", sql.BigInt, branchId)
+        .input("membershipId", sql.BigInt, existing.membership_id)
+        .input("restaurantId", sql.BigInt, membership.restaurant_id)
+        .query(`
+          UPDATE restaurant_memberships
+          SET role = @role,
+              branch_id = @branchId
+          WHERE id = @membershipId
+            AND restaurant_id = @restaurantId
+        `);
+
+      await transaction.commit();
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
+    }
 
     return res.json({
       success: true,
@@ -463,25 +520,34 @@ exports.updateStaffStatus = async (req, res) => {
       });
     }
 
-    const [rows] = await db.execute(
-      `SELECT id, branch_id, role
-       FROM restaurant_memberships
-       WHERE user_id = ? AND restaurant_id = ?
-       LIMIT 1`,
-      [userId, membership.restaurant_id]
-    );
+    const pool = await getPool();
 
-    if (!rows.length || rows[0].role === "owner") {
+    const result = await pool.request()
+      .input("userId", sql.BigInt, userId)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        SELECT TOP (1)
+          id,
+          branch_id,
+          role
+        FROM restaurant_memberships
+        WHERE user_id = @userId
+          AND restaurant_id = @restaurantId
+      `);
+
+    if (!result.recordset.length || result.recordset[0].role === "owner") {
       return res.status(404).json({
         success: false,
         message: "Staff member not found."
       });
     }
 
+    const existing = result.recordset[0];
+
     if (
       membership.role === "manager" &&
       membership.branch_id &&
-      Number(rows[0].branch_id) !== Number(membership.branch_id)
+      Number(existing.branch_id) !== Number(membership.branch_id)
     ) {
       return res.status(403).json({
         success: false,
@@ -489,19 +555,23 @@ exports.updateStaffStatus = async (req, res) => {
       });
     }
 
-    if (!canManageRole(membership.role, rows[0].role)) {
+    if (!canManageRole(membership.role, existing.role)) {
       return res.status(403).json({
         success: false,
         message: "You cannot change this staff member's status."
       });
     }
 
-    await db.execute(
-      `UPDATE restaurant_memberships
-       SET status = ?
-       WHERE id = ? AND restaurant_id = ?`,
-      [status, rows[0].id, membership.restaurant_id]
-    );
+    await pool.request()
+      .input("status", sql.NVarChar(50), status)
+      .input("membershipId", sql.BigInt, existing.id)
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .query(`
+        UPDATE restaurant_memberships
+        SET status = @status
+        WHERE id = @membershipId
+          AND restaurant_id = @restaurantId
+      `);
 
     return res.json({
       success: true,

@@ -1,18 +1,24 @@
 
-const db = require("../config/db");
+const { sql, getPool } = require("../config/sqlServer");
 
 // Get the logged-in user's active restaurant membership.
 async function getMembership(userId) {
-  const [rows] = await db.execute(
-    `SELECT restaurant_id, branch_id, role
-     FROM restaurant_memberships
-     WHERE user_id = ? AND status = 'active'
-     ORDER BY id ASC
-     LIMIT 1`,
-    [userId]
-  );
+  const pool = await getPool();
 
-  return rows[0] || null;
+  const result = await pool.request()
+    .input("userId", sql.BigInt, userId)
+    .query(`
+      SELECT TOP (1)
+        restaurant_id,
+        branch_id,
+        role
+      FROM restaurant_memberships
+      WHERE user_id = @userId
+        AND status = 'active'
+      ORDER BY id ASC
+    `);
+
+  return result.recordset[0] || null;
 }
 
 const allowedRoles = ["owner", "admin", "manager", "cashier", "kitchen"];
@@ -27,7 +33,16 @@ const validStatuses = [
 ];
 
 function validDate(value) {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+
+  const date = new Date(`${value}T00:00:00.000Z`);
+
+  return (
+    !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === value
+  );
 }
 
 // ==========================================
@@ -61,13 +76,26 @@ exports.getOrders = async (req, res) => {
       to
     } = req.query;
 
-    const conditions = ["o.restaurant_id = ?"];
-    const params = [membership.restaurant_id];
+    const conditions = ["o.restaurant_id = @restaurantId"];
+
+    const pool = await getPool();
+    const request = pool.request();
+
+    request.input(
+      "restaurantId",
+      sql.BigInt,
+      membership.restaurant_id
+    );
 
     // Branch access restriction.
     if (membership.branch_id !== null) {
-      conditions.push("o.branch_id = ?");
-      params.push(membership.branch_id);
+      conditions.push("o.branch_id = @branchId");
+
+      request.input(
+        "branchId",
+        sql.BigInt,
+        membership.branch_id
+      );
     } else if (branchId) {
       const selectedBranch = Number(branchId);
 
@@ -78,8 +106,13 @@ exports.getOrders = async (req, res) => {
         });
       }
 
-      conditions.push("o.branch_id = ?");
-      params.push(selectedBranch);
+      conditions.push("o.branch_id = @branchId");
+
+      request.input(
+        "branchId",
+        sql.BigInt,
+        selectedBranch
+      );
     }
 
     // Status filter.
@@ -91,19 +124,32 @@ exports.getOrders = async (req, res) => {
         });
       }
 
-      conditions.push("o.order_status = ?");
-      params.push(status);
+      conditions.push("o.order_status = @status");
+
+      request.input(
+        "status",
+        sql.NVarChar(30),
+        status
+      );
     }
 
     // Search by order number, customer name or phone.
     if (search && String(search).trim()) {
       const searchValue = `%${String(search).trim().slice(0, 100)}%`;
 
-      conditions.push(
-        "(o.order_number LIKE ? OR o.customer_name LIKE ? OR o.customer_phone LIKE ?)"
-      );
+      conditions.push(`
+        (
+          o.order_number LIKE @search
+          OR o.customer_name LIKE @search
+          OR o.customer_phone LIKE @search
+        )
+      `);
 
-      params.push(searchValue, searchValue, searchValue);
+      request.input(
+        "search",
+        sql.NVarChar(300),
+        searchValue
+      );
     }
 
     // Date filters.
@@ -115,8 +161,13 @@ exports.getOrders = async (req, res) => {
         });
       }
 
-      conditions.push("o.created_at >= ?");
-      params.push(`${from} 00:00:00`);
+      conditions.push("o.created_at >= @fromDate");
+
+      request.input(
+        "fromDate",
+        sql.Date,
+        from
+      );
     }
 
     if (to) {
@@ -127,8 +178,13 @@ exports.getOrders = async (req, res) => {
         });
       }
 
-      conditions.push("o.created_at < DATE_ADD(?, INTERVAL 1 DAY)");
-      params.push(to);
+      conditions.push("o.created_at < DATEADD(DAY, 1, @toDate)");
+
+      request.input(
+        "toDate",
+        sql.Date,
+        to
+      );
     }
 
     if (from && to && from > to) {
@@ -140,39 +196,42 @@ exports.getOrders = async (req, res) => {
 
     const whereClause = conditions.join(" AND ");
 
-    const [orders] = await db.execute(
-      `SELECT
-          o.id,
-          o.order_number,
-          o.invoice_number,
-          o.branch_id,
-          b.branch_name,
-          o.order_type,
-          o.order_status,
-          o.payment_status,
-          o.customer_name,
-          o.customer_phone,
-          o.subtotal,
-          o.discount_amount,
-          o.tax_amount,
-          o.grand_total,
-          o.amount_paid,
-          o.balance_due,
-          o.placed_at,
-          o.completed_at,
-          o.created_at,
-          (SELECT COUNT(*)
-           FROM order_items oi
-           WHERE oi.order_id = o.id
-             AND oi.restaurant_id = o.restaurant_id) AS item_count
-       FROM orders o
-       INNER JOIN branches b
-          ON b.id = o.branch_id
-          AND b.restaurant_id = o.restaurant_id
-       WHERE ${whereClause}
-       ORDER BY o.created_at DESC, o.id DESC`,
-      params
-    );
+    const result = await request.query(`
+      SELECT
+        o.id,
+        o.order_number,
+        o.invoice_number,
+        o.branch_id,
+        b.branch_name,
+        o.order_type,
+        o.order_status,
+        o.payment_status,
+        o.customer_name,
+        o.customer_phone,
+        o.subtotal,
+        o.discount_amount,
+        o.tax_amount,
+        o.grand_total,
+        o.amount_paid,
+        o.balance_due,
+        o.placed_at,
+        o.completed_at,
+        o.created_at,
+        (
+          SELECT COUNT(*)
+          FROM order_items oi
+          WHERE oi.order_id = o.id
+            AND oi.restaurant_id = o.restaurant_id
+        ) AS item_count
+      FROM orders o
+      INNER JOIN branches b
+        ON b.id = o.branch_id
+        AND b.restaurant_id = o.restaurant_id
+      WHERE ${whereClause}
+      ORDER BY o.created_at DESC, o.id DESC
+    `);
+
+    const orders = result.recordset;
 
     return res.json({
       success: true,
@@ -221,37 +280,63 @@ exports.getOrderDetails = async (req, res) => {
       });
     }
 
-    const conditions = ["o.id = ?", "o.restaurant_id = ?"];
-    const params = [orderId, membership.restaurant_id];
+    const pool = await getPool();
 
-    if (membership.branch_id !== null) {
-      conditions.push("o.branch_id = ?");
-      params.push(membership.branch_id);
-    }
+    const conditions = [
+      "o.id = @orderId",
+      "o.restaurant_id = @restaurantId"
+    ];
 
-    const [orders] = await db.execute(
-      `SELECT
-          o.*,
-          b.branch_name,
-          b.branch_code
-       FROM orders o
-       INNER JOIN branches b
-          ON b.id = o.branch_id
-          AND b.restaurant_id = o.restaurant_id
-       WHERE ${conditions.join(" AND ")}
-       LIMIT 1`,
-      params
+    const request = pool.request();
+
+    request.input("orderId", sql.BigInt, orderId);
+    request.input(
+      "restaurantId",
+      sql.BigInt,
+      membership.restaurant_id
     );
 
-    if (orders.length === 0) {
+    if (membership.branch_id !== null) {
+      conditions.push("o.branch_id = @branchId");
+
+      request.input(
+        "branchId",
+        sql.BigInt,
+        membership.branch_id
+      );
+    }
+
+    const orderResult = await request.query(`
+      SELECT TOP (1)
+        o.*,
+        b.branch_name,
+        b.branch_code
+      FROM orders o
+      INNER JOIN branches b
+        ON b.id = o.branch_id
+        AND b.restaurant_id = o.restaurant_id
+      WHERE ${conditions.join(" AND ")}
+    `);
+
+    if (orderResult.recordset.length === 0) {
       return res.status(404).json({
         success: false,
         message: "Order not found."
       });
     }
 
-    const [items] = await db.execute(
-      `SELECT
+    const order = orderResult.recordset[0];
+
+    const itemsResult = await pool.request()
+      .input("orderId", sql.BigInt, orderId)
+      .input(
+        "restaurantId",
+        sql.BigInt,
+        membership.restaurant_id
+      )
+      .input("branchId", sql.BigInt, order.branch_id)
+      .query(`
+        SELECT
           id,
           menu_item_id,
           item_name,
@@ -264,16 +349,23 @@ exports.getOrderDetails = async (req, res) => {
           tax_amount,
           line_total,
           item_notes
-       FROM order_items
-       WHERE order_id = ?
-         AND restaurant_id = ?
-         AND branch_id = ?
-       ORDER BY id ASC`,
-      [orderId, membership.restaurant_id, orders[0].branch_id]
-    );
+        FROM order_items
+        WHERE order_id = @orderId
+          AND restaurant_id = @restaurantId
+          AND branch_id = @branchId
+        ORDER BY id ASC
+      `);
 
-    const [payments] = await db.execute(
-      `SELECT
+    const paymentsResult = await pool.request()
+      .input("orderId", sql.BigInt, orderId)
+      .input(
+        "restaurantId",
+        sql.BigInt,
+        membership.restaurant_id
+      )
+      .input("branchId", sql.BigInt, order.branch_id)
+      .query(`
+        SELECT
           id,
           payment_method,
           payment_status,
@@ -283,20 +375,19 @@ exports.getOrderDetails = async (req, res) => {
           received_by_user_id,
           paid_at,
           created_at
-       FROM order_payments
-       WHERE order_id = ?
-         AND restaurant_id = ?
-         AND branch_id = ?
-       ORDER BY id ASC`,
-      [orderId, membership.restaurant_id, orders[0].branch_id]
-    );
+        FROM order_payments
+        WHERE order_id = @orderId
+          AND restaurant_id = @restaurantId
+          AND branch_id = @branchId
+        ORDER BY id ASC
+      `);
 
     return res.json({
       success: true,
       order: {
-        ...orders[0],
-        items,
-        payments
+        ...order,
+        items: itemsResult.recordset,
+        payments: paymentsResult.recordset
       }
     });
   } catch (error) {
@@ -315,7 +406,7 @@ exports.getOrderDetails = async (req, res) => {
 // ==========================================
 
 exports.updateOrderStatus = async (req, res) => {
-  let connection;
+  let transaction;
   let transactionStarted = false;
 
   try {
@@ -352,30 +443,52 @@ exports.updateOrderStatus = async (req, res) => {
       });
     }
 
-    const conditions = ["id = ?", "restaurant_id = ?"];
-    const params = [orderId, membership.restaurant_id];
+    const pool = await getPool();
 
-    if (membership.branch_id !== null) {
-      conditions.push("branch_id = ?");
-      params.push(membership.branch_id);
-    }
+    transaction = new sql.Transaction(pool);
 
-    connection = await db.getConnection();
-    await connection.beginTransaction();
+    await transaction.begin(sql.ISOLATION_LEVEL.READ_COMMITTED);
     transactionStarted = true;
 
-    // Lock this order so two users cannot update its status simultaneously.
-    const [orders] = await connection.execute(
-      `SELECT id, order_status, order_type, table_id, branch_id
-       FROM orders
-       WHERE ${conditions.join(" AND ")}
-       LIMIT 1
-       FOR UPDATE`,
-      params
+    // Build the order lookup conditions.
+    const conditions = [
+      "id = @orderId",
+      "restaurant_id = @restaurantId"
+    ];
+
+    const orderRequest = new sql.Request(transaction);
+
+    orderRequest.input("orderId", sql.BigInt, orderId);
+    orderRequest.input(
+      "restaurantId",
+      sql.BigInt,
+      membership.restaurant_id
     );
 
-    if (orders.length === 0) {
-      await connection.rollback();
+    if (membership.branch_id !== null) {
+      conditions.push("branch_id = @branchId");
+
+      orderRequest.input(
+        "branchId",
+        sql.BigInt,
+        membership.branch_id
+      );
+    }
+
+    // Lock this order so concurrent status updates cannot overwrite each other.
+    const orderResult = await orderRequest.query(`
+      SELECT TOP (1)
+        id,
+        order_status,
+        order_type,
+        table_id,
+        branch_id
+      FROM orders WITH (UPDLOCK, ROWLOCK)
+      WHERE ${conditions.join(" AND ")}
+    `);
+
+    if (orderResult.recordset.length === 0) {
+      await transaction.rollback();
       transactionStarted = false;
 
       return res.status(404).json({
@@ -384,7 +497,7 @@ exports.updateOrderStatus = async (req, res) => {
       });
     }
 
-    const currentOrder = orders[0];
+    const currentOrder = orderResult.recordset[0];
     const currentStatus = currentOrder.order_status;
 
     const allowedTransitions = {
@@ -396,8 +509,10 @@ exports.updateOrderStatus = async (req, res) => {
       CANCELLED: []
     };
 
-    if (!allowedTransitions[currentStatus].includes(order_status)) {
-      await connection.rollback();
+    if (
+      !(allowedTransitions[currentStatus] || []).includes(order_status)
+    ) {
+      await transaction.rollback();
       transactionStarted = false;
 
       return res.status(400).json({
@@ -406,27 +521,55 @@ exports.updateOrderStatus = async (req, res) => {
       });
     }
 
-    await connection.execute(
-      `UPDATE orders
-       SET order_status = ?,
-           completed_at = CASE
-             WHEN ? = 'COMPLETED' THEN NOW()
-             ELSE completed_at
-           END,
-           cancelled_at = CASE
-             WHEN ? = 'CANCELLED' THEN NOW()
-             ELSE cancelled_at
-           END
-       WHERE ${conditions.join(" AND ")}`,
-      [order_status, order_status, order_status, ...params]
+    // Update the order status.
+    const updateRequest = new sql.Request(transaction);
+
+    updateRequest.input(
+      "newStatus",
+      sql.NVarChar(30),
+      order_status
     );
+
+    updateRequest.input("orderId", sql.BigInt, orderId);
+
+    updateRequest.input(
+      "restaurantId",
+      sql.BigInt,
+      membership.restaurant_id
+    );
+
+    if (membership.branch_id !== null) {
+      updateRequest.input(
+        "branchId",
+        sql.BigInt,
+        membership.branch_id
+      );
+    }
+
+    await updateRequest.query(`
+      UPDATE orders
+      SET
+        order_status = @newStatus,
+        completed_at = CASE
+          WHEN @newStatus = 'COMPLETED' THEN GETDATE()
+          ELSE completed_at
+        END,
+        cancelled_at = CASE
+          WHEN @newStatus = 'CANCELLED' THEN GETDATE()
+          ELSE cancelled_at
+        END
+      WHERE id = @orderId
+        AND restaurant_id = @restaurantId
+        ${membership.branch_id !== null ? "AND branch_id = @branchId" : ""}
+    `);
 
     let tableReleased = false;
 
     // Release a dine-in table only when this order is completed/cancelled
     // and no other active order is still using the same table.
     const isTerminalStatus =
-      order_status === "COMPLETED" || order_status === "CANCELLED";
+      order_status === "COMPLETED" ||
+      order_status === "CANCELLED";
 
     if (
       isTerminalStatus &&
@@ -434,59 +577,85 @@ exports.updateOrderStatus = async (req, res) => {
       currentOrder.table_id !== null
     ) {
       // Lock the table row before checking for other active orders.
-      const [tables] = await connection.execute(
-        `SELECT id, status
-         FROM dining_tables
-         WHERE id = ?
-           AND restaurant_id = ?
-           AND branch_id = ?
-         FOR UPDATE`,
-        [
-          currentOrder.table_id,
-          membership.restaurant_id,
-          currentOrder.branch_id
-        ]
-      );
+      const tableResult = await new sql.Request(transaction)
+        .input("tableId", sql.BigInt, currentOrder.table_id)
+        .input(
+          "restaurantId",
+          sql.BigInt,
+          membership.restaurant_id
+        )
+        .input("branchId", sql.BigInt, currentOrder.branch_id)
+        .query(`
+          SELECT
+            id,
+            status
+          FROM dining_tables WITH (UPDLOCK, ROWLOCK)
+          WHERE id = @tableId
+            AND restaurant_id = @restaurantId
+            AND branch_id = @branchId
+        `);
 
-      if (tables.length > 0 && tables[0].status === "OCCUPIED") {
-        const [activeOrders] = await connection.execute(
-          `SELECT id
-           FROM orders
-           WHERE restaurant_id = ?
-             AND branch_id = ?
-             AND table_id = ?
-             AND id <> ?
-             AND order_status IN ('DRAFT', 'PLACED', 'PREPARING', 'READY')
-           LIMIT 1`,
-          [
-            membership.restaurant_id,
-            currentOrder.branch_id,
-            currentOrder.table_id,
-            orderId
-          ]
-        );
+      if (
+        tableResult.recordset.length > 0 &&
+        tableResult.recordset[0].status === "OCCUPIED"
+      ) {
+        const activeOrdersResult = await new sql.Request(transaction)
+          .input(
+            "restaurantId",
+            sql.BigInt,
+            membership.restaurant_id
+          )
+          .input("branchId", sql.BigInt, currentOrder.branch_id)
+          .input("tableId", sql.BigInt, currentOrder.table_id)
+          .input("orderId", sql.BigInt, orderId)
+          .query(`
+            SELECT TOP (1)
+              id
+            FROM orders
+            WHERE restaurant_id = @restaurantId
+              AND branch_id = @branchId
+              AND table_id = @tableId
+              AND id <> @orderId
+              AND order_status IN (
+                'DRAFT',
+                'PLACED',
+                'PREPARING',
+                'READY'
+              )
+          `);
 
-        if (activeOrders.length === 0) {
-          const [releaseResult] = await connection.execute(
-            `UPDATE dining_tables
-             SET status = 'AVAILABLE'
-             WHERE id = ?
-               AND restaurant_id = ?
-               AND branch_id = ?
-               AND status = 'OCCUPIED'`,
-            [
-              currentOrder.table_id,
-              membership.restaurant_id,
+        if (activeOrdersResult.recordset.length === 0) {
+          const releaseResult = await new sql.Request(transaction)
+            .input(
+              "tableId",
+              sql.BigInt,
+              currentOrder.table_id
+            )
+            .input(
+              "restaurantId",
+              sql.BigInt,
+              membership.restaurant_id
+            )
+            .input(
+              "branchId",
+              sql.BigInt,
               currentOrder.branch_id
-            ]
-          );
+            )
+            .query(`
+              UPDATE dining_tables
+              SET status = 'AVAILABLE'
+              WHERE id = @tableId
+                AND restaurant_id = @restaurantId
+                AND branch_id = @branchId
+                AND status = 'OCCUPIED'
+            `);
 
-          tableReleased = releaseResult.affectedRows === 1;
+          tableReleased = releaseResult.rowsAffected[0] === 1;
         }
       }
     }
 
-    await connection.commit();
+    await transaction.commit();
     transactionStarted = false;
 
     return res.json({
@@ -505,11 +674,10 @@ exports.updateOrderStatus = async (req, res) => {
           }
         : null
     });
-
   } catch (error) {
-    if (connection && transactionStarted) {
+    if (transaction && transactionStarted) {
       try {
-        await connection.rollback();
+        await transaction.rollback();
       } catch (rollbackError) {
         console.error("Order status rollback error:", rollbackError);
       }
@@ -521,10 +689,5 @@ exports.updateOrderStatus = async (req, res) => {
       success: false,
       message: "Unable to update order status."
     });
-
-  } finally {
-    if (connection) {
-      connection.release();
-    }
   }
 };
