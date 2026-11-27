@@ -211,6 +211,7 @@ function Staff() {
     const labels = {
       manager: "Manager",
       cashier: "Cashier",
+      captain: "Captain",
       kitchen: "Kitchen Staff",
       staff: "General Staff",
     };
@@ -342,6 +343,7 @@ function Staff() {
             <option value="all">All Roles</option>
             <option value="manager">Manager</option>
             <option value="cashier">Cashier</option>
+            <option value="captain">Captain</option>
             <option value="kitchen">Kitchen Staff</option>
             <option value="staff">General Staff</option>
           </select>
@@ -566,6 +568,7 @@ function Staff() {
                   >
                     <option value="manager">Manager</option>
                     <option value="cashier">Cashier</option>
+                    <option value="captain">Captain</option>
                     <option value="kitchen">Kitchen Staff</option>
                     <option value="staff">General Staff</option>
                   </select>

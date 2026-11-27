@@ -3,7 +3,7 @@ const { sql, getPool } = require("../config/sqlServer");
 const bcrypt = require("bcryptjs");
 
 const managementRoles = ["owner", "admin", "manager"];
-const staffRoles = ["manager", "cashier", "kitchen", "staff"];
+const staffRoles = ["manager", "cashier", "captain","kitchen", "staff"];
 
 async function getMembership(userId) {
   const pool = await getPool();
