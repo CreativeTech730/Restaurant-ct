@@ -68,7 +68,6 @@ function POS() {
   const [cardProcessing, setCardProcessing] = useState(false);
   const [cardResult, setCardResult] = useState(null);
 
-
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -607,7 +606,378 @@ function POS() {
     "Order created";
 
   const printReceipt = () => {
-    window.print();
+    if (invoiceLoading) {
+      alert("Please wait. Loading receipt details...");
+      return;
+    }
+
+    if (!invoiceData) {
+      alert(invoiceError || "Receipt details are unavailable.");
+      return;
+    }
+
+    // Escape dynamic values before placing them into the standalone print document.
+    const escapeHtml = (value) =>
+      String(value ?? "").replace(/[&<>"']/g, (character) => {
+        const entities = {
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        };
+        return entities[character];
+      });
+
+    const invoice = invoiceData;
+    const items = Array.isArray(invoice.items) ? invoice.items : [];
+    const payments = Array.isArray(invoice.payments) ? invoice.payments : [];
+
+    const itemRows = items
+      .map(
+        (item) => `
+          <tr>
+            <td>${escapeHtml(item.item_name)}</td>
+            <td class="center">${escapeHtml(item.quantity)}</td>
+            <td class="right">${formatCurrency(item.unit_price)}</td>
+            <td class="right">${formatCurrency(item.line_total)}</td>
+          </tr>
+        `,
+      )
+      .join("");
+
+    const paymentRows = payments
+      .map(
+        (payment) => `
+          <div class="summary-row">
+            <span>${escapeHtml(
+              (payment.payment_method || "Payment").replaceAll("_", " "),
+            )}</span>
+            <strong>${formatCurrency(payment.amount)}</strong>
+          </div>
+        `,
+      )
+      .join("");
+
+    const orderDate = invoice.created_at
+      ? new Date(invoice.created_at).toLocaleString("en-IN")
+      : new Date().toLocaleString("en-IN");
+
+    // Print inside a hidden iframe so no separate browser window is opened.
+    const printFrame = document.createElement("iframe");
+
+    printFrame.setAttribute("title", "POS receipt print frame");
+    printFrame.setAttribute("aria-hidden", "true");
+
+    Object.assign(printFrame.style, {
+      position: "fixed",
+      right: "0",
+      bottom: "0",
+      width: "1px",
+      height: "1px",
+      border: "0",
+      opacity: "0",
+      pointerEvents: "none",
+    });
+
+    const receiptHtml = `
+      <!DOCTYPE html>
+      <html lang="en">
+        <head>
+          <meta charset="UTF-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1" />
+          <title>POS Receipt - ${escapeHtml(
+            invoice.display_number || orderNumber,
+          )}</title>
+          <style>
+            @page {
+              size: 80mm auto;
+              margin: 0;
+            }
+
+            * {
+              box-sizing: border-box;
+            }
+
+            html,
+            body {
+              width: 80mm;
+              margin: 0;
+              padding: 0;
+              background: #fff;
+              color: #000;
+              font-family: Arial, Helvetica, sans-serif;
+              font-size: 10px;
+              line-height: 1.4;
+              -webkit-print-color-adjust: exact;
+              print-color-adjust: exact;
+            }
+
+            .receipt {
+              width: 72mm;
+              margin: 0 auto;
+              padding: 4mm 0;
+            }
+
+            .header {
+              margin-bottom: 9px;
+              text-align: center;
+              overflow-wrap: anywhere;
+            }
+
+            .header h2 {
+              margin: 0 0 4px;
+              font-size: 17px;
+              font-weight: 700;
+              text-transform: uppercase;
+            }
+
+            .header p {
+              margin: 2px 0;
+              font-size: 10px;
+            }
+
+            .divider {
+              margin: 7px 0;
+              border-top: 1px dashed #000;
+            }
+
+            .summary-row {
+              display: flex;
+              justify-content: space-between;
+              align-items: flex-start;
+              gap: 6px;
+              margin: 4px 0;
+            }
+
+            .summary-row span {
+              flex: 1;
+            }
+
+            .summary-row strong {
+              text-align: right;
+              overflow-wrap: anywhere;
+            }
+
+            table {
+              width: 100%;
+              border-collapse: collapse;
+              table-layout: fixed;
+              font-size: 9px;
+            }
+
+            th {
+              padding: 5px 1px;
+              border-bottom: 1px dashed #000;
+              text-align: left;
+            }
+
+            td {
+              padding: 5px 1px;
+              vertical-align: top;
+              overflow-wrap: anywhere;
+            }
+
+            th:nth-child(1), td:nth-child(1) { width: 35%; }
+            th:nth-child(2), td:nth-child(2) { width: 10%; }
+            th:nth-child(3), td:nth-child(3) { width: 25%; }
+            th:nth-child(4), td:nth-child(4) { width: 30%; }
+
+            .center { text-align: center; }
+            .right { text-align: right; }
+
+            .grand-total {
+              display: flex;
+              justify-content: space-between;
+              gap: 6px;
+              margin: 9px 0;
+              font-size: 13px;
+              font-weight: 700;
+            }
+
+            .grand-total strong {
+              text-align: right;
+            }
+
+            .payment-heading {
+              margin-bottom: 5px;
+              font-weight: 700;
+            }
+
+            .footer {
+              margin-top: 13px;
+              text-align: center;
+            }
+
+            .footer strong {
+              font-size: 14px;
+            }
+
+            .footer p {
+              margin: 3px 0;
+            }
+
+            @media screen {
+              body {
+                margin: 0 auto;
+              }
+            }
+          </style>
+        </head>
+        <body>
+          <main class="receipt">
+            <header class="header">
+              <h2>${escapeHtml(
+                invoice.display_name || invoice.legal_name || "Restaurant",
+              )}</h2>
+              ${invoice.branch_name ? `<p>${escapeHtml(invoice.branch_name)}</p>` : ""}
+              ${invoice.branch_phone ? `<p>Phone: ${escapeHtml(invoice.branch_phone)}</p>` : ""}
+            </header>
+
+            <div class="divider"></div>
+
+            <div class="summary-row">
+              <span>Order No:</span>
+              <strong>${escapeHtml(invoice.display_number || orderNumber)}</strong>
+            </div>
+            <div class="summary-row">
+              <span>Date:</span>
+              <strong>${escapeHtml(orderDate)}</strong>
+            </div>
+            <div class="summary-row">
+              <span>Order Type:</span>
+              <strong>${escapeHtml(
+                (invoice.order_type || orderType).replaceAll("_", " "),
+              )}</strong>
+            </div>
+            ${
+              invoice.table_number || completedOrder?.table_number
+                ? `<div class="summary-row"><span>Table:</span><strong>${escapeHtml(
+                    invoice.table_number || completedOrder.table_number,
+                  )}</strong></div>`
+                : ""
+            }
+
+            <div class="divider"></div>
+
+            <table>
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>Qty</th>
+                  <th class="right">Price</th>
+                  <th class="right">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  itemRows ||
+                  '<tr><td colspan="4">No items found</td></tr>'
+                }
+              </tbody>
+            </table>
+
+            <div class="divider"></div>
+
+            <div class="summary-row">
+              <span>Subtotal</span>
+              <strong>${formatCurrency(invoice.subtotal)}</strong>
+            </div>
+            ${
+              Number(invoice.discount_amount || 0) > 0
+                ? `<div class="summary-row"><span>Discount</span><strong>-${formatCurrency(
+                    invoice.discount_amount,
+                  )}</strong></div>`
+                : ""
+            }
+            <div class="summary-row">
+              <span>GST</span>
+              <strong>${formatCurrency(invoice.tax_amount)}</strong>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="grand-total">
+              <span>GRAND TOTAL</span>
+              <strong>${formatCurrency(invoice.grand_total)}</strong>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="payment-heading">PAYMENT</div>
+            ${paymentRows}
+            <div class="summary-row">
+              <span>Amount Paid</span>
+              <strong>${formatCurrency(invoice.amount_paid)}</strong>
+            </div>
+            ${
+              Number(invoice.balance_due || 0) > 0
+                ? `<div class="summary-row"><span>Balance Due</span><strong>${formatCurrency(
+                    invoice.balance_due,
+                  )}</strong></div>`
+                : ""
+            }
+
+            <div class="divider"></div>
+
+            <footer class="footer">
+              <strong>Thank You!</strong>
+              <p>Visit Again</p>
+            </footer>
+          </main>
+        </body>
+      </html>
+    `;
+
+    let hasStartedPrinting = false;
+    let cleanupTimer;
+
+    const removePrintFrame = () => {
+      if (cleanupTimer) {
+        window.clearTimeout(cleanupTimer);
+      }
+
+      if (printFrame.parentNode) {
+        printFrame.parentNode.removeChild(printFrame);
+      }
+    };
+
+    printFrame.onload = () => {
+      if (hasStartedPrinting) return;
+
+      const frameWindow = printFrame.contentWindow;
+      if (!frameWindow) {
+        removePrintFrame();
+        alert("Unable to prepare the receipt for printing. Please try again.");
+        return;
+      }
+
+      hasStartedPrinting = true;
+
+      // Remove the iframe after the print dialog is closed (printed or cancelled).
+      frameWindow.onafterprint = removePrintFrame;
+
+      frameWindow.focus();
+
+      // A short delay lets the browser finish applying the receipt styles.
+      window.setTimeout(() => {
+        try {
+          frameWindow.print();
+        } catch (printError) {
+          console.error("POS receipt print error:", printError);
+          removePrintFrame();
+          alert("Unable to print the receipt. Please try again.");
+        }
+      }, 250);
+
+      // Fallback cleanup for browsers that do not fire afterprint.
+      cleanupTimer = window.setTimeout(removePrintFrame, 120000);
+    };
+
+    // Set srcdoc after registering onload so printing starts only after
+    // the receipt document and its styles have loaded.
+    printFrame.srcdoc = receiptHtml;
+    document.body.appendChild(printFrame);
   };
 
   return (
@@ -1139,7 +1509,6 @@ function POS() {
             </p>
           </div>
 
-
           {pendingCardOrder && (
             <div className="pos-card-simulator">
               <div className="pos-card-simulator-heading">
@@ -1276,10 +1645,159 @@ function POS() {
               </strong>
             </div>
 
+            {/* 80mm POS Thermal Receipt */}
+            <div className="pos-thermal-receipt">
+              <div className="thermal-header">
+                <h2>
+                  {invoiceData?.display_name ||
+                    invoiceData?.legal_name ||
+                    "Restaurant"}
+                </h2>
+
+                {invoiceData?.branch_name && <p>{invoiceData.branch_name}</p>}
+
+                {invoiceData?.branch_phone && (
+                  <p>Phone: {invoiceData.branch_phone}</p>
+                )}
+              </div>
+
+              <div className="thermal-line" />
+
+              <div className="thermal-info">
+                <div>
+                  <span>Order No:</span>
+                  <strong>{invoiceData?.display_number || orderNumber}</strong>
+                </div>
+
+                <div>
+                  <span>Date:</span>
+                  <strong>
+                    {invoiceData?.created_at
+                      ? new Date(invoiceData.created_at).toLocaleString("en-IN")
+                      : new Date().toLocaleString("en-IN")}
+                  </strong>
+                </div>
+
+                <div>
+                  <span>Order Type:</span>
+                  <strong>
+                    {(invoiceData?.order_type || orderType).replaceAll(
+                      "_",
+                      " ",
+                    )}
+                  </strong>
+                </div>
+
+                {(invoiceData?.table_number ||
+                  completedOrder?.table_number) && (
+                  <div>
+                    <span>Table:</span>
+                    <strong>
+                      {invoiceData?.table_number ||
+                        completedOrder?.table_number}
+                    </strong>
+                  </div>
+                )}
+              </div>
+
+              <div className="thermal-line" />
+
+              <table className="thermal-table">
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th>Qty</th>
+                    <th>Price</th>
+                    <th>Total</th>
+                  </tr>
+                </thead>
+
+                <tbody>
+                  {(invoiceData?.items || []).map((item, index) => (
+                    <tr key={item.id || index}>
+                      <td>{item.item_name}</td>
+                      <td>{item.quantity}</td>
+                      <td>{formatCurrency(item.unit_price)}</td>
+                      <td>{formatCurrency(item.line_total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              <div className="thermal-line" />
+
+              <div className="thermal-total-row">
+                <span>Subtotal</span>
+                <strong>{formatCurrency(invoiceData?.subtotal)}</strong>
+              </div>
+
+              {Number(invoiceData?.discount_amount || 0) > 0 && (
+                <div className="thermal-total-row">
+                  <span>Discount</span>
+                  <strong>
+                    -{formatCurrency(invoiceData.discount_amount)}
+                  </strong>
+                </div>
+              )}
+
+              <div className="thermal-total-row">
+                <span>GST</span>
+                <strong>{formatCurrency(invoiceData?.tax_amount)}</strong>
+              </div>
+
+              <div className="thermal-line" />
+
+              <div className="thermal-grand-total">
+                <span>GRAND TOTAL</span>
+                <strong>{formatCurrency(invoiceData?.grand_total)}</strong>
+              </div>
+
+              <div className="thermal-line" />
+
+              <div className="thermal-payment">
+                <strong>PAYMENT</strong>
+
+                {(invoiceData?.payments || []).map((payment, index) => (
+                  <div className="thermal-total-row" key={payment.id || index}>
+                    <span>
+                      {(payment.payment_method || "Payment").replaceAll(
+                        "_",
+                        " ",
+                      )}
+                    </span>
+                    <strong>{formatCurrency(payment.amount)}</strong>
+                  </div>
+                ))}
+
+                <div className="thermal-total-row">
+                  <span>Amount Paid</span>
+                  <strong>{formatCurrency(invoiceData?.amount_paid)}</strong>
+                </div>
+
+                {Number(invoiceData?.balance_due || 0) > 0 && (
+                  <div className="thermal-total-row">
+                    <span>Balance Due</span>
+                    <strong>{formatCurrency(invoiceData.balance_due)}</strong>
+                  </div>
+                )}
+              </div>
+
+              <div className="thermal-line" />
+
+              <div className="thermal-footer">
+                <strong>Thank You!</strong>
+                <p>Visit Again</p>
+              </div>
+            </div>
+
             <div className="pos-modal-actions">
-              <button className="pos-print-button" onClick={printReceipt}>
+              <button
+                className="pos-print-button"
+                onClick={printReceipt}
+                disabled={invoiceLoading || !invoiceData}
+              >
                 <Printer size={17} />
-                Print
+                {invoiceLoading ? "Loading..." : "Print Receipt"}
               </button>
 
               <button
