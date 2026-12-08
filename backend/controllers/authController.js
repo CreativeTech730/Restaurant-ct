@@ -6,6 +6,10 @@ const crypto = require("crypto");
 const { sql, getPool } = require("../config/sqlServer");
 const { sendEmail } = require("../services/emailService");
 
+// ======================================================
+// HELPERS
+// ======================================================
+
 function createSlug(value) {
   const base = value
     .toLowerCase()
@@ -16,12 +20,20 @@ function createSlug(value) {
   return `${base}-${crypto.randomBytes(3).toString("hex")}`;
 }
 
-function createToken(userId) {
-  return jwt.sign(
-    { userId },
-    process.env.JWT_SECRET,
-    { expiresIn: "1h" }
-  );
+// Create JWT with optional selected restaurant membership.
+function createToken(userId, membership = null) {
+  const payload = { userId };
+
+  if (membership) {
+    payload.membershipId = membership.membership_id;
+    payload.restaurantId = membership.restaurant_id;
+    payload.branchId = membership.branch_id;
+    payload.role = membership.role;
+  }
+
+  return jwt.sign(payload, process.env.JWT_SECRET, {
+    expiresIn: "1h",
+  });
 }
 
 function setAuthCookie(res, token) {
@@ -30,7 +42,7 @@ function setAuthCookie(res, token) {
     secure: process.env.COOKIE_SECURE === "true",
     sameSite: "lax",
     maxAge: 60 * 60 * 1000,
-    path: "/"
+    path: "/",
   });
 }
 
@@ -39,7 +51,7 @@ function clearAuthCookie(res) {
     httpOnly: true,
     secure: process.env.COOKIE_SECURE === "true",
     sameSite: "lax",
-    path: "/"
+    path: "/",
   });
 }
 
@@ -53,35 +65,38 @@ async function rollbackSafely(transaction) {
   }
 }
 
+// ======================================================
 // REGISTER RESTAURANT OWNER
+// ======================================================
+
 exports.register = async (req, res) => {
   const { name, email, phone, password, restaurantName } = req.body;
 
   if (!name || !email || !password || !restaurantName) {
     return res.status(400).json({
       success: false,
-      message: "Name, email, password and restaurant name are required."
+      message: "Name, email, password and restaurant name are required.",
     });
   }
 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return res.status(400).json({
       success: false,
-      message: "Please enter a valid email address."
+      message: "Please enter a valid email address.",
     });
   }
 
   if (password.length < 8) {
     return res.status(400).json({
       success: false,
-      message: "Password must contain at least 8 characters."
+      message: "Password must contain at least 8 characters.",
     });
   }
 
   if (name.length > 150 || restaurantName.length > 190) {
     return res.status(400).json({
       success: false,
-      message: "Name or restaurant name is too long."
+      message: "Name or restaurant name is too long.",
     });
   }
 
@@ -95,13 +110,15 @@ exports.register = async (req, res) => {
 
     const request = new sql.Request(transaction);
 
-    const existingUsers = await request
-      .input("email", sql.NVarChar(190), email.trim().toLowerCase())
-      .query(`
-        SELECT TOP (1) id
-        FROM users
-        WHERE email = @email
-      `);
+    const existingUsers = await request.input(
+      "email",
+      sql.NVarChar(190),
+      email.trim().toLowerCase(),
+    ).query(`
+      SELECT TOP (1) id
+      FROM users
+      WHERE email = @email
+    `);
 
     if (existingUsers.recordset.length > 0) {
       await rollbackSafely(transaction);
@@ -109,7 +126,7 @@ exports.register = async (req, res) => {
 
       return res.status(409).json({
         success: false,
-        message: "An account with this email already exists."
+        message: "An account with this email already exists.",
       });
     }
 
@@ -119,8 +136,7 @@ exports.register = async (req, res) => {
       .input("name", sql.NVarChar(150), name.trim())
       .input("email", sql.NVarChar(190), email.trim().toLowerCase())
       .input("phone", sql.NVarChar(30), phone ? phone.trim() : null)
-      .input("passwordHash", sql.NVarChar(255), passwordHash)
-      .query(`
+      .input("passwordHash", sql.NVarChar(255), passwordHash).query(`
         INSERT INTO users (
           name,
           email,
@@ -145,8 +161,7 @@ exports.register = async (req, res) => {
       .input("displayName", sql.NVarChar(150), restaurantName.trim())
       .input("slug", sql.NVarChar(190), slug)
       .input("email", sql.NVarChar(190), email.trim().toLowerCase())
-      .input("phone", sql.NVarChar(30), phone ? phone.trim() : null)
-      .query(`
+      .input("phone", sql.NVarChar(30), phone ? phone.trim() : null).query(`
         INSERT INTO restaurants (
           legal_name,
           display_name,
@@ -166,16 +181,17 @@ exports.register = async (req, res) => {
 
     const restaurantId = restaurantResult.recordset[0].id;
 
-    await new sql.Request(transaction)
+    // Create Owner membership and return its ID.
+    const membershipResult = await new sql.Request(transaction)
       .input("restaurantId", sql.BigInt, restaurantId)
-      .input("userId", sql.BigInt, userId)
-      .query(`
+      .input("userId", sql.BigInt, userId).query(`
         INSERT INTO restaurant_memberships (
           restaurant_id,
           user_id,
           role,
           status
         )
+        OUTPUT INSERTED.id AS membership_id
         VALUES (
           @restaurantId,
           @userId,
@@ -184,10 +200,20 @@ exports.register = async (req, res) => {
         )
       `);
 
+    const ownerMembership = {
+      membership_id: membershipResult.recordset[0].membership_id,
+      restaurant_id: restaurantId,
+      role: "owner",
+      branch_id: null,
+      restaurant_name: restaurantName.trim(),
+      restaurant_slug: slug,
+    };
+
     await transaction.commit();
     transaction = null;
 
-    const token = createToken(userId);
+    // Automatically select the newly registered restaurant.
+    const token = createToken(userId, ownerMembership);
     setAuthCookie(res, token);
 
     return res.status(201).json({
@@ -196,13 +222,14 @@ exports.register = async (req, res) => {
       user: {
         id: userId,
         name: name.trim(),
-        email: email.trim().toLowerCase()
+        email: email.trim().toLowerCase(),
       },
       restaurant: {
         id: restaurantId,
         name: restaurantName.trim(),
-        slug
-      }
+        slug,
+      },
+      activeMembership: ownerMembership,
     });
 
   } catch (error) {
@@ -212,26 +239,31 @@ exports.register = async (req, res) => {
 
     return res.status(500).json({
       success: false,
-      message: "Unable to register restaurant. Please try again."
+      message: "Unable to register restaurant. Please try again.",
     });
   }
 };
 
+// ======================================================
 // LOGIN
+// Authenticate user and return assigned memberships.
+// ======================================================
+
 exports.login = async (req, res) => {
   const { email, password } = req.body;
 
   if (!email || !password) {
     return res.status(400).json({
       success: false,
-      message: "Email and password are required."
+      message: "Email and password are required.",
     });
   }
 
   try {
     const pool = await getPool();
 
-    const userResult = await pool.request()
+    const userResult = await pool
+      .request()
       .input("email", sql.NVarChar(190), email.trim().toLowerCase())
       .query(`
         SELECT TOP (1)
@@ -247,7 +279,7 @@ exports.login = async (req, res) => {
     if (userResult.recordset.length === 0) {
       return res.status(401).json({
         success: false,
-        message: "Invalid email or password."
+        message: "Invalid email or password.",
       });
     }
 
@@ -256,7 +288,7 @@ exports.login = async (req, res) => {
     if (!user.is_active) {
       return res.status(403).json({
         success: false,
-        message: "This account is inactive."
+        message: "This account is inactive.",
       });
     }
 
@@ -268,14 +300,17 @@ exports.login = async (req, res) => {
     if (!passwordMatches) {
       return res.status(401).json({
         success: false,
-        message: "Invalid email or password."
+        message: "Invalid email or password.",
       });
     }
 
-    const membershipResult = await pool.request()
+    // IMPORTANT: Return membership_id for every restaurant.
+    const membershipResult = await pool
+      .request()
       .input("userId", sql.BigInt, user.id)
       .query(`
         SELECT
+          rm.id AS membership_id,
           rm.restaurant_id,
           rm.role,
           rm.branch_id,
@@ -295,10 +330,11 @@ exports.login = async (req, res) => {
     if (memberships.length === 0) {
       return res.status(403).json({
         success: false,
-        message: "No active restaurant access is assigned to this account."
+        message: "No active restaurant access is assigned to this account.",
       });
     }
 
+    // Authenticate first. Membership is selected separately.
     const token = createToken(user.id);
     setAuthCookie(res, token);
 
@@ -308,9 +344,9 @@ exports.login = async (req, res) => {
       user: {
         id: user.id,
         name: user.name,
-        email: user.email
+        email: user.email,
       },
-      memberships
+      memberships,
     });
 
   } catch (error) {
@@ -318,17 +354,94 @@ exports.login = async (req, res) => {
 
     return res.status(500).json({
       success: false,
-      message: "Unable to log in. Please try again."
+      message: "Unable to log in. Please try again.",
     });
   }
 };
 
+// ======================================================
+// SELECT RESTAURANT / ROLE AFTER LOGIN
+// Verify membership belongs to the logged-in user.
+// ======================================================
+
+exports.selectMembership = async (req, res) => {
+  const { membershipId } = req.body;
+
+  if (!membershipId || !/^\d+$/.test(String(membershipId))) {
+    return res.status(400).json({
+      success: false,
+      message: "A valid membership selection is required.",
+    });
+  }
+
+  try {
+    const pool = await getPool();
+
+    const result = await pool
+      .request()
+      .input("membershipId", sql.BigInt, membershipId)
+      .input("userId", sql.BigInt, req.user.userId)
+      .query(`
+        SELECT
+          rm.id AS membership_id,
+          rm.restaurant_id,
+          rm.user_id,
+          rm.role,
+          rm.branch_id,
+          r.display_name AS restaurant_name,
+          r.slug AS restaurant_slug
+        FROM restaurant_memberships rm
+        INNER JOIN restaurants r
+          ON r.id = rm.restaurant_id
+        INNER JOIN users u
+          ON u.id = rm.user_id
+        WHERE rm.id = @membershipId
+          AND rm.user_id = @userId
+          AND rm.status = 'active'
+          AND u.is_active = 1
+          AND r.status IN ('trial', 'active')
+      `);
+
+    if (result.recordset.length === 0) {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have access to this restaurant workspace.",
+      });
+    }
+
+    const membership = result.recordset[0];
+
+    // Issue a new JWT containing verified membership context.
+    const token = createToken(req.user.userId, membership);
+    setAuthCookie(res, token);
+
+    return res.json({
+      success: true,
+      message: "Workspace selected successfully.",
+      activeMembership: membership,
+    });
+
+  } catch (error) {
+    console.error("Membership selection error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to select workspace. Please try again.",
+    });
+  }
+};
+
+// ======================================================
 // CURRENT LOGGED-IN USER
+// Restore active membership after page refresh.
+// ======================================================
+
 exports.me = async (req, res) => {
   try {
     const pool = await getPool();
 
-    const userResult = await pool.request()
+    const userResult = await pool
+      .request()
       .input("userId", sql.BigInt, req.user.userId)
       .query(`
         SELECT
@@ -343,14 +456,16 @@ exports.me = async (req, res) => {
     if (userResult.recordset.length === 0) {
       return res.status(404).json({
         success: false,
-        message: "User not found."
+        message: "User not found.",
       });
     }
 
-    const membershipResult = await pool.request()
+    const membershipResult = await pool
+      .request()
       .input("userId", sql.BigInt, req.user.userId)
       .query(`
         SELECT
+          rm.id AS membership_id,
           rm.restaurant_id,
           rm.role,
           rm.branch_id,
@@ -362,12 +477,25 @@ exports.me = async (req, res) => {
         WHERE rm.user_id = @userId
           AND rm.status = 'active'
           AND r.status IN ('trial', 'active')
+        ORDER BY rm.id ASC
       `);
+
+    const memberships = membershipResult.recordset;
+
+    // Restore the membership stored in the JWT.
+    const activeMembership = req.user.membershipId
+      ? memberships.find(
+          (membership) =>
+            String(membership.membership_id) ===
+            String(req.user.membershipId)
+        ) || null
+      : null;
 
     return res.json({
       success: true,
       user: userResult.recordset[0],
-      memberships: membershipResult.recordset
+      memberships,
+      activeMembership,
     });
 
   } catch (error) {
@@ -375,29 +503,35 @@ exports.me = async (req, res) => {
 
     return res.status(500).json({
       success: false,
-      message: "Unable to retrieve account."
+      message: "Unable to retrieve account.",
     });
   }
 };
 
+// ======================================================
 // LOGOUT
+// ======================================================
+
 exports.logout = (req, res) => {
   clearAuthCookie(res);
 
   return res.json({
     success: true,
-    message: "Logged out successfully."
+    message: "Logged out successfully.",
   });
 };
 
+// ======================================================
 // SEND PASSWORD RESET OTP
+// ======================================================
+
 exports.checkResetEmail = async (req, res) => {
   const { email } = req.body;
 
   if (!email || !email.trim()) {
     return res.status(400).json({
       success: false,
-      message: "Email address is required."
+      message: "Email address is required.",
     });
   }
 
@@ -406,7 +540,8 @@ exports.checkResetEmail = async (req, res) => {
   try {
     const pool = await getPool();
 
-    const userResult = await pool.request()
+    const userResult = await pool
+      .request()
       .input("email", sql.NVarChar(190), normalizedEmail)
       .query(`
         SELECT TOP (1)
@@ -421,7 +556,7 @@ exports.checkResetEmail = async (req, res) => {
     if (userResult.recordset.length === 0) {
       return res.status(404).json({
         success: false,
-        message: "This email is not registered."
+        message: "This email is not registered.",
       });
     }
 
@@ -434,14 +569,16 @@ exports.checkResetEmail = async (req, res) => {
       .update(otp)
       .digest("hex");
 
-    await pool.request()
+    await pool
+      .request()
       .input("userId", sql.BigInt, user.id)
       .query(`
         DELETE FROM password_reset_otps
         WHERE user_id = @userId
       `);
 
-    const insertResult = await pool.request()
+    const insertResult = await pool
+      .request()
       .input("userId", sql.BigInt, user.id)
       .input("email", sql.NVarChar(190), user.email)
       .input("otpHash", sql.NVarChar(255), otpHash)
@@ -485,11 +622,12 @@ exports.checkResetEmail = async (req, res) => {
               This is an automated email. Please do not reply.
             </p>
           </div>
-        `
+        `,
       });
 
     } catch (emailError) {
-      await pool.request()
+      await pool
+        .request()
         .input("otpId", sql.Int, otpId)
         .query(`
           DELETE FROM password_reset_otps
@@ -501,7 +639,7 @@ exports.checkResetEmail = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: "OTP sent successfully to your registered email."
+      message: "OTP sent successfully to your registered email.",
     });
 
   } catch (error) {
@@ -509,19 +647,22 @@ exports.checkResetEmail = async (req, res) => {
 
     return res.status(500).json({
       success: false,
-      message: "Unable to send OTP. Please try again later."
+      message: "Unable to send OTP. Please try again later.",
     });
   }
 };
 
+// ======================================================
 // VERIFY PASSWORD RESET OTP
+// ======================================================
+
 exports.verifyResetOTP = async (req, res) => {
   const { email, otp } = req.body;
 
   if (!email || !otp) {
     return res.status(400).json({
       success: false,
-      message: "Email and OTP are required."
+      message: "Email and OTP are required.",
     });
   }
 
@@ -531,14 +672,15 @@ exports.verifyResetOTP = async (req, res) => {
   if (!/^\d{6}$/.test(normalizedOTP)) {
     return res.status(400).json({
       success: false,
-      message: "Please enter a valid 6-digit OTP."
+      message: "Please enter a valid 6-digit OTP.",
     });
   }
 
   try {
     const pool = await getPool();
 
-    const result = await pool.request()
+    const result = await pool
+      .request()
       .input("email", sql.NVarChar(190), normalizedEmail)
       .query(`
         SELECT TOP (1)
@@ -556,7 +698,7 @@ exports.verifyResetOTP = async (req, res) => {
     if (result.recordset.length === 0) {
       return res.status(400).json({
         success: false,
-        message: "OTP not found. Please request a new OTP."
+        message: "OTP not found. Please request a new OTP.",
       });
     }
 
@@ -565,19 +707,20 @@ exports.verifyResetOTP = async (req, res) => {
     if (resetRecord.verified_at) {
       return res.status(400).json({
         success: false,
-        message: "OTP has already been verified."
+        message: "OTP has already been verified.",
       });
     }
 
     if (resetRecord.attempts >= 5) {
       return res.status(429).json({
         success: false,
-        message: "Too many incorrect attempts. Please request a new OTP."
+        message: "Too many incorrect attempts. Please request a new OTP.",
       });
     }
 
     if (new Date(resetRecord.expires_at) <= new Date()) {
-      await pool.request()
+      await pool
+        .request()
         .input("otpId", sql.Int, resetRecord.id)
         .query(`
           DELETE FROM password_reset_otps
@@ -586,7 +729,7 @@ exports.verifyResetOTP = async (req, res) => {
 
       return res.status(400).json({
         success: false,
-        message: "OTP has expired. Please request a new OTP."
+        message: "OTP has expired. Please request a new OTP.",
       });
     }
 
@@ -603,7 +746,8 @@ exports.verifyResetOTP = async (req, res) => {
       crypto.timingSafeEqual(submittedBuffer, storedBuffer);
 
     if (!isMatch) {
-      await pool.request()
+      await pool
+        .request()
         .input("otpId", sql.Int, resetRecord.id)
         .query(`
           UPDATE password_reset_otps
@@ -613,11 +757,12 @@ exports.verifyResetOTP = async (req, res) => {
 
       return res.status(400).json({
         success: false,
-        message: "Incorrect OTP. Please try again."
+        message: "Incorrect OTP. Please try again.",
       });
     }
 
-    await pool.request()
+    await pool
+      .request()
       .input("otpId", sql.Int, resetRecord.id)
       .query(`
         UPDATE password_reset_otps
@@ -627,7 +772,7 @@ exports.verifyResetOTP = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: "OTP verified successfully."
+      message: "OTP verified successfully.",
     });
 
   } catch (error) {
@@ -635,19 +780,22 @@ exports.verifyResetOTP = async (req, res) => {
 
     return res.status(500).json({
       success: false,
-      message: "Unable to verify OTP. Please try again."
+      message: "Unable to verify OTP. Please try again.",
     });
   }
 };
 
+// ======================================================
 // RESET PASSWORD
+// ======================================================
+
 exports.resetPassword = async (req, res) => {
   const { email, otp, newPassword } = req.body;
 
   if (!email || !otp || !newPassword) {
     return res.status(400).json({
       success: false,
-      message: "Email, OTP and new password are required."
+      message: "Email, OTP and new password are required.",
     });
   }
 
@@ -657,14 +805,14 @@ exports.resetPassword = async (req, res) => {
   if (!/^\d{6}$/.test(normalizedOTP)) {
     return res.status(400).json({
       success: false,
-      message: "Invalid OTP format."
+      message: "Invalid OTP format.",
     });
   }
 
   if (typeof newPassword !== "string" || newPassword.length < 8) {
     return res.status(400).json({
       success: false,
-      message: "Password must contain at least 8 characters."
+      message: "Password must contain at least 8 characters.",
     });
   }
 
@@ -697,7 +845,7 @@ exports.resetPassword = async (req, res) => {
 
       return res.status(400).json({
         success: false,
-        message: "Password reset session not found. Request a new OTP."
+        message: "Password reset session not found. Request a new OTP.",
       });
     }
 
@@ -709,7 +857,7 @@ exports.resetPassword = async (req, res) => {
 
       return res.status(403).json({
         success: false,
-        message: "Please verify your OTP before resetting your password."
+        message: "Please verify your OTP before resetting your password.",
       });
     }
 
@@ -726,7 +874,7 @@ exports.resetPassword = async (req, res) => {
 
       return res.status(400).json({
         success: false,
-        message: "OTP has expired. Please request a new OTP."
+        message: "OTP has expired. Please request a new OTP.",
       });
     }
 
@@ -748,7 +896,7 @@ exports.resetPassword = async (req, res) => {
 
       return res.status(400).json({
         success: false,
-        message: "OTP verification failed. Please verify again."
+        message: "OTP verification failed. Please verify again.",
       });
     }
 
@@ -772,7 +920,7 @@ exports.resetPassword = async (req, res) => {
 
       return res.status(400).json({
         success: false,
-        message: "Unable to reset password for this account."
+        message: "Unable to reset password for this account.",
       });
     }
 
@@ -788,7 +936,7 @@ exports.resetPassword = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: "Password reset successfully. You can now log in."
+      message: "Password reset successfully. You can now log in.",
     });
 
   } catch (error) {
@@ -798,7 +946,7 @@ exports.resetPassword = async (req, res) => {
 
     return res.status(500).json({
       success: false,
-      message: "Unable to reset password. Please try again."
+      message: "Unable to reset password. Please try again.",
     });
   }
 };

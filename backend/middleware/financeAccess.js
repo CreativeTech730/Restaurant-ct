@@ -12,7 +12,6 @@ const financeAccess = async (req, res, next) => {
       });
     }
 
-    // Finance Dashboard sends the selected restaurant in this header.
     const rawRestaurantId =
       req.headers["x-restaurant-id"] ||
       req.params.restaurantId ||
@@ -32,7 +31,6 @@ const financeAccess = async (req, res, next) => {
       });
     }
 
-    // Verify active restaurant membership and Finance permission.
     const pool = await getPool();
 
     const result = await pool
@@ -50,21 +48,26 @@ const financeAccess = async (req, res, next) => {
           ON u.id = rm.user_id
         WHERE rm.user_id = @userId
           AND rm.restaurant_id = @restaurantId
-          AND rm.status = 'active'
+          AND LOWER(LTRIM(RTRIM(rm.status))) = 'active'
           AND u.is_active = 1
-          AND rm.role IN ('owner', 'admin')
+          AND LOWER(LTRIM(RTRIM(rm.role)))
+              IN ('owner', 'admin', 'manager')
+        ORDER BY
+          CASE
+            WHEN LOWER(LTRIM(RTRIM(rm.role))) = 'owner' THEN 1
+            WHEN LOWER(LTRIM(RTRIM(rm.role))) = 'admin' THEN 2
+            WHEN LOWER(LTRIM(RTRIM(rm.role))) = 'manager' THEN 3
+          END
       `);
 
-    const memberships = result.recordset;
-
-    if (!memberships.length) {
+    if (!result.recordset.length) {
       return res.status(403).json({
         success: false,
         message: "You do not have permission to access Finance.",
       });
     }
 
-    const membership = memberships[0];
+    const membership = result.recordset[0];
 
     req.finance = {
       userId,
@@ -74,6 +77,7 @@ const financeAccess = async (req, res, next) => {
     };
 
     return next();
+
   } catch (error) {
     console.error("Finance access error:", error);
 

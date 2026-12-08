@@ -12,13 +12,21 @@ module.exports = (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(
+      token,
+      process.env.JWT_SECRET
+    );
 
     req.user = {
-      userId: decoded.userId
+      userId: decoded.userId,
+      membershipId: decoded.membershipId || null,
+      restaurantId: decoded.restaurantId || null,
+      branchId: decoded.branchId || null,
+      role: decoded.role || null
     };
 
     next();
+
   } catch (error) {
     return res.status(401).json({
       success: false,

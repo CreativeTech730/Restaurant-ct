@@ -1,27 +1,40 @@
 
 const { sql, getPool } = require("../config/sqlServer");
 
-// Get the logged-in user's active restaurant membership.
-async function getMembership(userId) {
+// Get the logged-in user's selected active restaurant membership.
+async function getMembership(userId, membershipId) {
+  if (!membershipId) {
+    return null;
+  }
+
   const pool = await getPool();
 
   const result = await pool.request()
     .input("userId", sql.BigInt, userId)
+    .input("membershipId", sql.BigInt, membershipId)
     .query(`
       SELECT TOP (1)
+        id AS membership_id,
         restaurant_id,
         branch_id,
         role
       FROM restaurant_memberships
-      WHERE user_id = @userId
+      WHERE id = @membershipId
+        AND user_id = @userId
         AND status = 'active'
-      ORDER BY id ASC
     `);
 
   return result.recordset[0] || null;
 }
 
-const allowedRoles = ["owner", "admin", "manager", "cashier", "kitchen"];
+const allowedRoles = [
+  "owner",
+  "admin",
+  "manager",
+  "cashier",
+  "captain",
+  "kitchen"
+];
 
 const validStatuses = [
   "DRAFT",
@@ -52,7 +65,10 @@ function validDate(value) {
 
 exports.getOrders = async (req, res) => {
   try {
-    const membership = await getMembership(req.user.userId);
+    const membership = await getMembership(
+      req.user.userId,
+      req.user.membershipId
+    );
 
     if (!membership) {
       return res.status(403).json({
@@ -61,7 +77,9 @@ exports.getOrders = async (req, res) => {
       });
     }
 
-    if (!allowedRoles.includes(membership.role)) {
+    const role = String(membership.role || "").toLowerCase();
+
+    if (!allowedRoles.includes(role)) {
       return res.status(403).json({
         success: false,
         message: "You do not have permission to view orders."
@@ -152,7 +170,7 @@ exports.getOrders = async (req, res) => {
       );
     }
 
-    // Date filters.
+    // Start date filter.
     if (from) {
       if (!validDate(from)) {
         return res.status(400).json({
@@ -170,6 +188,7 @@ exports.getOrders = async (req, res) => {
       );
     }
 
+    // End date filter.
     if (to) {
       if (!validDate(to)) {
         return res.status(400).json({
@@ -231,13 +250,12 @@ exports.getOrders = async (req, res) => {
       ORDER BY o.created_at DESC, o.id DESC
     `);
 
-    const orders = result.recordset;
-
     return res.json({
       success: true,
-      count: orders.length,
-      orders
+      count: result.recordset.length,
+      orders: result.recordset
     });
+
   } catch (error) {
     console.error("Get orders error:", error);
 
@@ -264,7 +282,10 @@ exports.getOrderDetails = async (req, res) => {
       });
     }
 
-    const membership = await getMembership(req.user.userId);
+    const membership = await getMembership(
+      req.user.userId,
+      req.user.membershipId
+    );
 
     if (!membership) {
       return res.status(403).json({
@@ -273,7 +294,9 @@ exports.getOrderDetails = async (req, res) => {
       });
     }
 
-    if (!allowedRoles.includes(membership.role)) {
+    const role = String(membership.role || "").toLowerCase();
+
+    if (!allowedRoles.includes(role)) {
       return res.status(403).json({
         success: false,
         message: "You do not have permission to view order details."
@@ -290,6 +313,7 @@ exports.getOrderDetails = async (req, res) => {
     const request = pool.request();
 
     request.input("orderId", sql.BigInt, orderId);
+
     request.input(
       "restaurantId",
       sql.BigInt,
@@ -390,6 +414,7 @@ exports.getOrderDetails = async (req, res) => {
         payments: paymentsResult.recordset
       }
     });
+
   } catch (error) {
     console.error("Get order details error:", error);
 
@@ -427,7 +452,10 @@ exports.updateOrderStatus = async (req, res) => {
       });
     }
 
-    const membership = await getMembership(req.user.userId);
+    const membership = await getMembership(
+      req.user.userId,
+      req.user.membershipId
+    );
 
     if (!membership) {
       return res.status(403).json({
@@ -436,7 +464,9 @@ exports.updateOrderStatus = async (req, res) => {
       });
     }
 
-    if (!allowedRoles.includes(membership.role)) {
+    const role = String(membership.role || "").toLowerCase();
+
+    if (!allowedRoles.includes(role)) {
       return res.status(403).json({
         success: false,
         message: "You do not have permission to update orders."
@@ -459,6 +489,7 @@ exports.updateOrderStatus = async (req, res) => {
     const orderRequest = new sql.Request(transaction);
 
     orderRequest.input("orderId", sql.BigInt, orderId);
+
     orderRequest.input(
       "restaurantId",
       sql.BigInt,
@@ -475,7 +506,7 @@ exports.updateOrderStatus = async (req, res) => {
       );
     }
 
-    // Lock this order so concurrent status updates cannot overwrite each other.
+    // Lock this order while checking and updating its status.
     const orderResult = await orderRequest.query(`
       SELECT TOP (1)
         id,
@@ -500,6 +531,7 @@ exports.updateOrderStatus = async (req, res) => {
     const currentOrder = orderResult.recordset[0];
     const currentStatus = currentOrder.order_status;
 
+    // General order status transitions.
     const allowedTransitions = {
       DRAFT: ["PLACED", "CANCELLED"],
       PLACED: ["PREPARING", "CANCELLED"],
@@ -509,15 +541,51 @@ exports.updateOrderStatus = async (req, res) => {
       CANCELLED: []
     };
 
-    if (
-      !(allowedTransitions[currentStatus] || []).includes(order_status)
-    ) {
+    // Role-specific status transitions.
+    const roleTransitions = {
+      owner: allowedTransitions,
+      admin: allowedTransitions,
+      manager: allowedTransitions,
+
+      cashier: {
+        DRAFT: ["PLACED", "CANCELLED"],
+        PLACED: ["CANCELLED"],
+        PREPARING: [],
+        READY: ["COMPLETED"],
+        COMPLETED: [],
+        CANCELLED: []
+      },
+
+      captain: {
+        DRAFT: ["PLACED", "CANCELLED"],
+        PLACED: [],
+        PREPARING: [],
+        READY: [],
+        COMPLETED: [],
+        CANCELLED: []
+      },
+
+      kitchen: {
+        DRAFT: [],
+        PLACED: ["PREPARING"],
+        PREPARING: ["READY"],
+        READY: [],
+        COMPLETED: [],
+        CANCELLED: []
+      }
+    };
+
+    const roleAllowedTransitions = roleTransitions[role] || {};
+    const permittedNextStatuses =
+      roleAllowedTransitions[currentStatus] || [];
+
+    if (!permittedNextStatuses.includes(order_status)) {
       await transaction.rollback();
       transactionStarted = false;
 
-      return res.status(400).json({
+      return res.status(403).json({
         success: false,
-        message: `Cannot change order status from ${currentStatus} to ${order_status}.`
+        message: `Your role (${role}) cannot change order status from ${currentStatus} to ${order_status}.`
       });
     }
 
@@ -560,13 +628,17 @@ exports.updateOrderStatus = async (req, res) => {
         END
       WHERE id = @orderId
         AND restaurant_id = @restaurantId
-        ${membership.branch_id !== null ? "AND branch_id = @branchId" : ""}
+        ${
+          membership.branch_id !== null
+            ? "AND branch_id = @branchId"
+            : ""
+        }
     `);
 
     let tableReleased = false;
 
-    // Release a dine-in table only when this order is completed/cancelled
-    // and no other active order is still using the same table.
+    // Release a dine-in table only when the order is completed/cancelled
+    // and no other active order is still using that table.
     const isTerminalStatus =
       order_status === "COMPLETED" ||
       order_status === "CANCELLED";
@@ -674,6 +746,7 @@ exports.updateOrderStatus = async (req, res) => {
           }
         : null
     });
+
   } catch (error) {
     if (transaction && transactionStarted) {
       try {

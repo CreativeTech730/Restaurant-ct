@@ -260,3 +260,267 @@
   text-align: center;
   text-decoration: none;
 }
+
+
+/* ========================================
+   ROLE SELECTION SCREEN
+======================================== */
+
+.auth-role-heading {
+  margin-bottom: 25px;
+}
+
+.auth-role-heading h1 {
+  margin: 15px 0 7px;
+}
+
+.auth-role-heading p {
+  margin: 0;
+  color: #829087;
+  font-size: 13px;
+}
+
+.auth-role-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 18px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #347657;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.auth-role-list {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin: 22px 0;
+}
+
+.auth-role-option {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 15px;
+  border: 1px solid #e4ebe6;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #263d30;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  font-family: inherit;
+}
+
+.auth-role-option:hover {
+  border-color: #78aa8b;
+  background: #f8fcf9;
+}
+
+.auth-role-option.selected {
+  border: 1.5px solid #32815a;
+  background: #f0f8f2;
+}
+
+.auth-role-option:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.auth-role-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 45px;
+  height: 45px;
+  border-radius: 11px;
+  color: #28724d;
+  background: #e9f5ed;
+}
+
+.auth-role-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.auth-role-info strong {
+  color: #263d30;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.auth-role-info span {
+  color: #7d8b82;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.auth-role-info small {
+  margin-top: 3px;
+  color: #32815a;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.auth-role-radio {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+  border: 1.5px solid #b8c8bd;
+  border-radius: 50%;
+}
+
+.auth-role-option.selected .auth-role-radio {
+  border-color: #32815a;
+}
+
+.auth-role-radio span {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #32815a;
+}
+
+.auth-role-option:focus-visible,
+.auth-role-back:focus-visible {
+  outline: 2px solid #32815a;
+  outline-offset: 3px;
+}
+
+.auth-submit:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.auth-submit svg {
+  vertical-align: middle;
+  margin-left: 6px;
+}
+
+@media (max-width: 480px) {
+  .auth-role-option {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .auth-role-icon {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+
+/* Login Role Dropdown */
+.login-role-select {
+  width: 100%;
+  height: 50px;
+  padding: 0 14px;
+  margin-top: 8px;
+  margin-bottom: 12px;
+
+  background-color: #eef3ff;
+  border: 1px solid #dce4ed;
+  border-radius: 10px;
+
+  color: #263b32;
+  font-size: 15px;
+  font-family: inherit;
+
+  outline: none;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.login-role-select:focus {
+  border-color: #197451;
+  box-shadow: 0 0 0 3px rgba(25, 116, 81, 0.10);
+}
+
+.login-role-select:hover {
+  border-color: #197451;
+}
+
+.login-role-select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.login-role-select option {
+  background: #ffffff;
+  color: #263b32;
+  padding: 10px;
+}
+
+
+/* ==========================================
+   LOGIN ROLE DROPDOWN DESIGN
+========================================== */
+
+.auth-card form select.login-role-select {
+  display: block;
+  width: 100%;
+  height: 50px;
+
+  padding: 0 42px 0 14px;
+  margin-top: 8px;
+  margin-bottom: 12px;
+
+  background-color: #eef3ff;
+  color: #263b32;
+
+  border: 1px solid #dce4ed;
+  border-radius: 10px;
+
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 400;
+
+  outline: none;
+  cursor: pointer;
+
+  /* Remove browser default appearance */
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+
+  /* Custom dropdown arrow */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%23197451' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  background-size: 18px;
+
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.auth-card form select.login-role-select:hover {
+  border-color: #197451;
+}
+
+.auth-card form select.login-role-select:focus {
+  border-color: #197451;
+  box-shadow: 0 0 0 3px rgba(25, 116, 81, 0.12);
+}
+
+.auth-card form select.login-role-select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.auth-card form select.login-role-select option {
+  background-color: #ffffff;
+  color: #263b32;
+  padding: 12px;
+}

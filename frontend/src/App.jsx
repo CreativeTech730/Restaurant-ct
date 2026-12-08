@@ -1,16 +1,24 @@
 
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Navigate,
+} from "react-router-dom";
 
 import { AuthProvider } from "./context/AuthContext";
 import ProtectedRoute from "./routes/ProtectedRoute";
+import RoleLayout from "./components/RoleLayout";
 
-// Auth pages
+// Authentication pages
 import Login from "./pages/Auth/Login";
 import ForgotPassword from "./pages/Auth/ForgotPassword";
 import Register from "./pages/Auth/Register";
 
-// Main pages
+// Dashboard
 import Dashboard from "./pages/Dashboard/Dashboard";
+
+// Restaurant settings
 import RestaurantProfile from "./pages/Settings/RestaurantProfile";
 
 // Branches
@@ -33,24 +41,64 @@ import FinanceDashboard from "./pages/Finance/FinanceDashboard";
 
 import "./App.css";
 
+// Roles
+const MANAGEMENT_ROLES = [
+  "owner",
+  "admin",
+  "manager",
+];
+
+const OPERATION_ROLES = [
+  "owner",
+  "admin",
+  "manager",
+  "cashier",
+];
+
+// Reusable protected page layout
+function RoleProtectedPage({ allowedRoles, children }) {
+  return (
+    <ProtectedRoute allowedRoles={allowedRoles}>
+      <RoleLayout>
+        {children}
+      </RoleLayout>
+    </ProtectedRoute>
+  );
+}
+
 function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
         <Routes>
+
           {/* Default route */}
-          <Route path="/" element={<Navigate to="/login" replace />} />
+          <Route
+            path="/"
+            element={<Navigate to="/login" replace />}
+          />
 
           {/* Authentication */}
-          <Route path="/login" element={<Login />} />
-          <Route path="/forgot-password" element={<ForgotPassword />} />
-          <Route path="/register" element={<Register />} />
+          <Route
+            path="/login"
+            element={<Login />}
+          />
 
-          {/* Dashboard */}
+          <Route
+            path="/forgot-password"
+            element={<ForgotPassword />}
+          />
+
+          <Route
+            path="/register"
+            element={<Register />}
+          />
+
+          {/* Dashboard - already has its own profile and logout */}
           <Route
             path="/dashboard"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={MANAGEMENT_ROLES}>
                 <Dashboard />
               </ProtectedRoute>
             }
@@ -60,9 +108,9 @@ function App() {
           <Route
             path="/settings/restaurant"
             element={
-              <ProtectedRoute>
+              <RoleProtectedPage allowedRoles={["owner", "admin"]}>
                 <RestaurantProfile />
-              </ProtectedRoute>
+              </RoleProtectedPage>
             }
           />
 
@@ -70,18 +118,18 @@ function App() {
           <Route
             path="/branches"
             element={
-              <ProtectedRoute>
+              <RoleProtectedPage allowedRoles={MANAGEMENT_ROLES}>
                 <Branches />
-              </ProtectedRoute>
+              </RoleProtectedPage>
             }
           />
 
           <Route
             path="/branch-settings"
             element={
-              <ProtectedRoute>
+              <RoleProtectedPage allowedRoles={MANAGEMENT_ROLES}>
                 <BranchSettings />
-              </ProtectedRoute>
+              </RoleProtectedPage>
             }
           />
 
@@ -89,28 +137,28 @@ function App() {
           <Route
             path="/menu"
             element={
-              <ProtectedRoute>
+              <RoleProtectedPage allowedRoles={MANAGEMENT_ROLES}>
                 <Menu />
-              </ProtectedRoute>
+              </RoleProtectedPage>
             }
           />
 
           <Route
             path="/categories"
             element={
-              <ProtectedRoute>
+              <RoleProtectedPage allowedRoles={MANAGEMENT_ROLES}>
                 <Categories />
-              </ProtectedRoute>
+              </RoleProtectedPage>
             }
           />
 
-          {/* POS */}
+          {/* POS Billing */}
           <Route
             path="/pos"
             element={
-              <ProtectedRoute>
+              <RoleProtectedPage allowedRoles={OPERATION_ROLES}>
                 <POS />
-              </ProtectedRoute>
+              </RoleProtectedPage>
             }
           />
 
@@ -118,9 +166,17 @@ function App() {
           <Route
             path="/orders"
             element={
-              <ProtectedRoute>
+              <RoleProtectedPage
+                allowedRoles={[
+                  "owner",
+                  "admin",
+                  "manager",
+                  "cashier",
+                  "captain",
+                ]}
+              >
                 <Orders />
-              </ProtectedRoute>
+              </RoleProtectedPage>
             }
           />
 
@@ -128,9 +184,17 @@ function App() {
           <Route
             path="/kitchen"
             element={
-              <ProtectedRoute>
+              <RoleProtectedPage
+                allowedRoles={[
+                  "owner",
+                  "admin",
+                  "manager",
+                  "kitchen_staff",
+                  "kitchen staff",
+                ]}
+              >
                 <Kitchen />
-              </ProtectedRoute>
+              </RoleProtectedPage>
             }
           />
 
@@ -138,9 +202,16 @@ function App() {
           <Route
             path="/tables"
             element={
-              <ProtectedRoute>
+              <RoleProtectedPage
+                allowedRoles={[
+                  "owner",
+                  "admin",
+                  "manager",
+                  "captain",
+                ]}
+              >
                 <Tables />
-              </ProtectedRoute>
+              </RoleProtectedPage>
             }
           />
 
@@ -148,9 +219,9 @@ function App() {
           <Route
             path="/recipes"
             element={
-              <ProtectedRoute>
+              <RoleProtectedPage allowedRoles={MANAGEMENT_ROLES}>
                 <Recipes />
-              </ProtectedRoute>
+              </RoleProtectedPage>
             }
           />
 
@@ -158,14 +229,18 @@ function App() {
           <Route
             path="/finance"
             element={
-              <ProtectedRoute>
+              <RoleProtectedPage allowedRoles={MANAGEMENT_ROLES}>
                 <FinanceDashboard />
-              </ProtectedRoute>
+              </RoleProtectedPage>
             }
           />
 
           {/* Unknown routes */}
-          <Route path="*" element={<Navigate to="/login" replace />} />
+          <Route
+            path="*"
+            element={<Navigate to="/login" replace />}
+          />
+
         </Routes>
       </AuthProvider>
     </BrowserRouter>

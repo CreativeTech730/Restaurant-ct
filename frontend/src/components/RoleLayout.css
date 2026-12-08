@@ -1,0 +1,149 @@
+
+.role-layout {
+  min-height: 100vh;
+  width: 100%;
+  background: #f7f9f8;
+}
+
+.role-topbar {
+  height: 72px;
+  width: 100%;
+  padding: 0 28px;
+  background: #fff;
+  border-bottom: 1px solid #e8eeea;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: relative;
+  z-index: 100;
+}
+
+.role-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.role-brand-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: #087c50;
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.role-brand strong {
+  display: block;
+  font-size: 19px;
+  color: #163c2e;
+}
+
+.role-brand span {
+  display: block;
+  font-size: 9px;
+  letter-spacing: 1.3px;
+  color: #829087;
+  margin-top: 2px;
+}
+
+.role-profile-wrapper {
+  position: relative;
+}
+
+.role-profile-button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: none;
+  background: transparent;
+  padding: 7px 10px;
+  cursor: pointer;
+  border-radius: 9px;
+  color: #25372c;
+}
+
+.role-profile-button:hover {
+  background: #f3f7f4;
+}
+
+.role-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #e2f2e9;
+  color: #087c50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+}
+
+.role-profile-details {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.role-profile-details strong {
+  font-size: 13px;
+}
+
+.role-profile-details span {
+  font-size: 11px;
+  color: #829087;
+  text-transform: capitalize;
+}
+
+.role-profile-dropdown {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: 230px;
+  background: #fff;
+  border: 1px solid #e8eeea;
+  border-radius: 12px;
+  padding: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12);
+  z-index: 200;
+}
+
+.role-profile-email {
+  font-size: 12px;
+  color: #68776e;
+  padding: 8px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.role-profile-divider {
+  height: 1px;
+  background: #edf1ee;
+  margin: 5px 0;
+}
+
+.role-logout-button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  border: none;
+  border-radius: 8px;
+  padding: 10px;
+  background: #fff5f4;
+  color: #d04444;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.role-logout-button:hover {
+  background: #ffe9e7;
+}
+
+.role-page-content {
+  width: 100%;
+  min-height: calc(100vh - 72px);
+}

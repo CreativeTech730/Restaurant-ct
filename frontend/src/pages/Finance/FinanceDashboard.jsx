@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import api from "../../services/api";
@@ -70,9 +69,7 @@ export default function FinanceDashboard() {
 
   // Only active owner/admin memberships are eligible.
   const financeMemberships = memberships.filter((membership) =>
-    ["owner", "admin"].includes(
-      String(membership.role || "").toLowerCase()
-    )
+    ["owner", "admin"].includes(String(membership.role || "").toLowerCase()),
   );
 
   useEffect(() => {
@@ -110,11 +107,10 @@ export default function FinanceDashboard() {
           financeMemberships
             .filter(
               (membership) =>
-                String(membership.restaurant_id) ===
-                String(selectedRestaurant)
+                String(membership.restaurant_id) === String(selectedRestaurant),
             )
             .map((membership) => membership.branch_id)
-            .filter(Boolean)
+            .filter(Boolean),
         ),
       ];
 
@@ -142,9 +138,7 @@ export default function FinanceDashboard() {
 
       const data = response.data.data || response.data.branches || [];
 
-      const filtered = data.filter((branch) =>
-        branchIds.includes(branch.id)
-      );
+      const filtered = data.filter((branch) => branchIds.includes(branch.id));
 
       setBranches(filtered);
 
@@ -153,10 +147,7 @@ export default function FinanceDashboard() {
       }
     } catch (err) {
       console.error(err);
-      setError(
-        err.response?.data?.message ||
-          "Unable to load branches."
-      );
+      setError(err.response?.data?.message || "Unable to load branches.");
     } finally {
       setLoading(false);
     }
@@ -171,18 +162,9 @@ export default function FinanceDashboard() {
 
       const [overviewResponse, accountsResponse, transactionsResponse] =
         await Promise.all([
-          api.get(
-            `/finance/branches/${selectedBranch}/overview`,
-            config
-          ),
-          api.get(
-            `/finance/branches/${selectedBranch}/bank-accounts`,
-            config
-          ),
-          api.get(
-            `/finance/branches/${selectedBranch}/transactions`,
-            config
-          ),
+          api.get(`/finance/branches/${selectedBranch}/overview`, config),
+          api.get(`/finance/branches/${selectedBranch}/bank-accounts`, config),
+          api.get(`/finance/branches/${selectedBranch}/transactions`, config),
         ]);
 
       setOverview(overviewResponse.data.data);
@@ -192,8 +174,7 @@ export default function FinanceDashboard() {
       console.error(err);
 
       setError(
-        err.response?.data?.message ||
-          "Unable to load financial information."
+        err.response?.data?.message || "Unable to load financial information.",
       );
     } finally {
       setLoading(false);
@@ -213,7 +194,7 @@ export default function FinanceDashboard() {
           ...accountForm,
           openingBalance: Number(accountForm.openingBalance),
         },
-        { headers: getHeaders() }
+        { headers: getHeaders() },
       );
 
       setMessage("Account created successfully.");
@@ -233,10 +214,7 @@ export default function FinanceDashboard() {
 
       await loadFinance();
     } catch (err) {
-      setError(
-        err.response?.data?.message ||
-          "Unable to create account."
-      );
+      setError(err.response?.data?.message || "Unable to create account.");
     }
   };
 
@@ -247,8 +225,7 @@ export default function FinanceDashboard() {
       setError("");
       setMessage("");
 
-      const endpoint =
-        transactionType === "income" ? "income" : "expenses";
+      const endpoint = transactionType === "income" ? "income" : "expenses";
 
       await api.post(
         `/finance/branches/${selectedBranch}/${endpoint}`,
@@ -257,13 +234,13 @@ export default function FinanceDashboard() {
           amount: Number(transactionForm.amount),
           bankAccountId: Number(transactionForm.bankAccountId),
         },
-        { headers: getHeaders() }
+        { headers: getHeaders() },
       );
 
       setMessage(
         transactionType === "income"
           ? "Income recorded successfully."
-          : "Expense recorded successfully."
+          : "Expense recorded successfully.",
       );
 
       setShowTransactionForm(false);
@@ -278,10 +255,7 @@ export default function FinanceDashboard() {
 
       await loadFinance();
     } catch (err) {
-      setError(
-        err.response?.data?.message ||
-          "Unable to save transaction."
-      );
+      setError(err.response?.data?.message || "Unable to save transaction.");
     }
   };
 
@@ -310,16 +284,14 @@ export default function FinanceDashboard() {
           bankAccountId: Number(fundForm.bankAccountId),
           amount: Number(fundForm.amount),
         },
-        { headers: getHeaders() }
+        { headers: getHeaders() },
       );
 
       setShowFundsForm(false);
       setMessage("Funds added successfully.");
       await loadFinance();
     } catch (err) {
-      setError(
-        err.response?.data?.message || "Unable to add funds."
-      );
+      setError(err.response?.data?.message || "Unable to add funds.");
     }
   };
 
@@ -338,7 +310,7 @@ export default function FinanceDashboard() {
           toBankAccountId: Number(transferForm.toBankAccountId),
           amount: Number(transferForm.amount),
         },
-        { headers: getHeaders() }
+        { headers: getHeaders() },
       );
 
       setShowTransferForm(false);
@@ -352,9 +324,7 @@ export default function FinanceDashboard() {
       });
       await loadFinance();
     } catch (err) {
-      setError(
-        err.response?.data?.message || "Unable to transfer funds."
-      );
+      setError(err.response?.data?.message || "Unable to transfer funds.");
     }
   };
 
@@ -372,15 +342,11 @@ export default function FinanceDashboard() {
     <div className="finance-page">
       <div className="finance-header">
         <div>
-          <span className="finance-eyebrow">
-            RESTAURANT MANAGEMENT
-          </span>
+          <span className="finance-eyebrow">RESTAURANT MANAGEMENT</span>
 
           <h1>Finance & Accounts</h1>
 
-          <p>
-            Monitor branch balances, income, expenses and transactions.
-          </p>
+          <p>Monitor branch balances, income, expenses and transactions.</p>
         </div>
 
         <button
@@ -405,7 +371,7 @@ export default function FinanceDashboard() {
           >
             {financeMemberships.map((membership) => (
               <option
-                key={membership.id}
+                key={membership.membership_id}
                 value={membership.restaurant_id}
               >
                 {membership.restaurant_name ||
@@ -443,9 +409,7 @@ export default function FinanceDashboard() {
       {message && <div className="finance-success">{message}</div>}
 
       {loading && (
-        <div className="finance-loading">
-          Loading financial information...
-        </div>
+        <div className="finance-loading">Loading financial information...</div>
       )}
 
       {!loading && overview && (
@@ -502,7 +466,9 @@ export default function FinanceDashboard() {
                 type="button"
                 className="finance-secondary-button"
                 onClick={() => setShowTransferForm(true)}
-                disabled={accounts.filter((account) => account.is_active).length < 2}
+                disabled={
+                  accounts.filter((account) => account.is_active).length < 2
+                }
               >
                 Transfer Money
               </button>
@@ -512,21 +478,18 @@ export default function FinanceDashboard() {
               {accounts.length ? (
                 accounts.map((account) => {
                   const accountOverview = overview.bankAccounts?.find(
-                    (item) => String(item.id) === String(account.id)
+                    (item) => String(item.id) === String(account.id),
                   );
 
                   const currentBalance = Number(
                     accountOverview?.current_balance ??
-                    accountOverview?.ledger_movement ??
-                    account.opening_balance ??
-                    0
+                      accountOverview?.ledger_movement ??
+                      account.opening_balance ??
+                      0,
                   );
 
                   return (
-                    <div
-                      className="finance-account-card"
-                      key={account.id}
-                    >
+                    <div className="finance-account-card" key={account.id}>
                       <div className="finance-account-info">
                         <div className="finance-account-icon">
                           {account.account_kind === "CASH" ? "₹" : "▣"}
@@ -534,9 +497,7 @@ export default function FinanceDashboard() {
 
                         <div className="finance-account-details">
                           <h3>{account.account_name}</h3>
-                          <p>
-                            {account.bank_name || account.account_kind}
-                          </p>
+                          <p>{account.bank_name || account.account_kind}</p>
                           <strong>{formatMoney(currentBalance)}</strong>
                         </div>
                       </div>
@@ -592,18 +553,12 @@ export default function FinanceDashboard() {
                 <tbody>
                   {transactions.map((transaction) => (
                     <tr key={transaction.id}>
-                      <td>
-                        {String(transaction.entry_date).slice(0, 10)}
-                      </td>
+                      <td>{String(transaction.entry_date).slice(0, 10)}</td>
                       <td>{transaction.entry_number}</td>
                       <td>{transaction.description}</td>
                       <td>{transaction.accounts || "-"}</td>
-                      <td>
-                        {formatMoney(transaction.total_debit)}
-                      </td>
-                      <td>
-                        {formatMoney(transaction.total_credit)}
-                      </td>
+                      <td>{formatMoney(transaction.total_debit)}</td>
+                      <td>{formatMoney(transaction.total_credit)}</td>
                       <td>
                         <span className="finance-status">
                           {transaction.status}
@@ -633,17 +588,11 @@ export default function FinanceDashboard() {
 
       {showAccountForm && (
         <div className="finance-modal-backdrop">
-          <form
-            className="finance-modal"
-            onSubmit={createAccount}
-          >
+          <form className="finance-modal" onSubmit={createAccount}>
             <div className="finance-modal-header">
               <h2>Add Bank / Cash Account</h2>
 
-              <button
-                type="button"
-                onClick={() => setShowAccountForm(false)}
-              >
+              <button type="button" onClick={() => setShowAccountForm(false)}>
                 ×
               </button>
             </div>
@@ -707,10 +656,7 @@ export default function FinanceDashboard() {
                   onChange={(e) =>
                     setAccountForm({
                       ...accountForm,
-                      accountNumberLast4: e.target.value.replace(
-                        /\D/g,
-                        ""
-                      ),
+                      accountNumberLast4: e.target.value.replace(/\D/g, ""),
                     })
                   }
                 />
@@ -765,10 +711,7 @@ export default function FinanceDashboard() {
                 Cancel
               </button>
 
-              <button
-                type="submit"
-                className="finance-primary-button"
-              >
+              <button type="submit" className="finance-primary-button">
                 Save Account
               </button>
             </div>
@@ -778,10 +721,7 @@ export default function FinanceDashboard() {
 
       {showTransactionForm && (
         <div className="finance-modal-backdrop">
-          <form
-            className="finance-modal"
-            onSubmit={createTransaction}
-          >
+          <form className="finance-modal" onSubmit={createTransaction}>
             <div className="finance-modal-header">
               <h2>Add Transaction</h2>
 
@@ -895,10 +835,7 @@ export default function FinanceDashboard() {
                 Cancel
               </button>
 
-              <button
-                type="submit"
-                className="finance-primary-button"
-              >
+              <button type="submit" className="finance-primary-button">
                 Save Transaction
               </button>
             </div>
@@ -1027,7 +964,7 @@ export default function FinanceDashboard() {
                   (account) =>
                     account.is_active &&
                     String(account.id) !==
-                      String(transferForm.fromBankAccountId)
+                      String(transferForm.fromBankAccountId),
                 )
                 .map((account) => (
                   <option key={account.id} value={account.id}>
