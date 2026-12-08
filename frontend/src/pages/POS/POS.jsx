@@ -34,6 +34,25 @@ const getArray = (response, key) => {
   return Array.isArray(value) ? value : [];
 };
 
+// Format SQL Server local date/time text without converting it through UTC.
+// Expected input: "2026-12-08 11:55:34" (created_at_local / placed_at_local).
+const formatSqlLocalDateTime = (value) => {
+  if (!value) return "—";
+
+  const match = String(value).match(
+    /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/
+  );
+
+  if (!match) return String(value);
+
+  const [, year, month, day, hour, minute, second = "00"] = match;
+  const hourNumber = Number(hour);
+  const displayHour = String(hourNumber % 12 || 12).padStart(2, "0");
+  const period = hourNumber >= 12 ? "PM" : "AM";
+
+  return `${day}/${month}/${year}, ${displayHour}:${minute}:${second} ${period}`;
+};
+
 function POS() {
   const navigate = useNavigate();
 
@@ -659,9 +678,12 @@ function POS() {
       )
       .join("");
 
-    const orderDate = invoice.created_at
-      ? new Date(invoice.created_at).toLocaleString("en-IN")
-      : new Date().toLocaleString("en-IN");
+    const orderDate = formatSqlLocalDateTime(
+      invoice.created_at_local ||
+        invoice.placed_at_local ||
+        invoice.created_at ||
+        invoice.placed_at,
+    );
 
     // Print inside a hidden iframe so no separate browser window is opened.
     const printFrame = document.createElement("iframe");
@@ -1672,9 +1694,12 @@ function POS() {
                 <div>
                   <span>Date:</span>
                   <strong>
-                    {invoiceData?.created_at
-                      ? new Date(invoiceData.created_at).toLocaleString("en-IN")
-                      : new Date().toLocaleString("en-IN")}
+                    {formatSqlLocalDateTime(
+                      invoiceData?.created_at_local ||
+                        invoiceData?.placed_at_local ||
+                        invoiceData?.created_at ||
+                        invoiceData?.placed_at,
+                    )}
                   </strong>
                 </div>
 

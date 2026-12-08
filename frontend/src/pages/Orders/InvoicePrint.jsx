@@ -14,11 +14,28 @@ const formatCurrency = (amount, currency = "INR") => {
   }
 };
 
+// SQL Server local datetime aliases are returned as plain text
+// (for example: "2026-12-08 11:55:34"). Format these directly so
+// JavaScript does not treat them as UTC and shift the displayed time.
 const formatDate = (value) => {
   if (!value) return "—";
 
-  const date = new Date(value);
+  const rawValue = String(value).trim();
+  const sqlLocalMatch = rawValue.match(
+    /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/,
+  );
 
+  if (sqlLocalMatch) {
+    const [, year, month, day, hour, minute] = sqlLocalMatch;
+    const hourNumber = Number(hour);
+    const displayHour = String(hourNumber % 12 || 12).padStart(2, "0");
+    const period = hourNumber >= 12 ? "PM" : "AM";
+
+    return `${day}/${month}/${year}, ${displayHour}:${minute} ${period}`;
+  }
+
+  // Keep support for timestamps that explicitly include a timezone.
+  const date = new Date(value);
   return Number.isNaN(date.getTime())
     ? "—"
     : date.toLocaleString("en-IN", {
@@ -160,7 +177,12 @@ export default function InvoicePrint({ invoice, onClose }) {
 
               <p>
                 <strong>Date:</strong>{" "}
-                {formatDate(invoice.placed_at || invoice.created_at)}
+                {formatDate(
+                  invoice.placed_at_local ||
+                    invoice.created_at_local ||
+                    invoice.placed_at ||
+                    invoice.created_at,
+                )}
               </p>
 
               <p>

@@ -32,6 +32,7 @@ const reportsRoutes = require("./routes/reportsRoutes");
 const recipeRoutes = require("./routes/recipeRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
 const financeRoutes = require("./routes/financeRoutes");
+const permissionsRoutes = require("./routes/permissionsRoutes");
 
 const app = express();
 
@@ -157,6 +158,9 @@ app.use("/api/finance", financeRoutes);
 
 // Notification endpoints
 app.use("/api/notifications", notificationRoutes);
+
+// Permissions & Roles endpoints
+app.use("/api/permissions", permissionsRoutes);
 
 // Global error handler
 app.use((error, req, res, next) => {

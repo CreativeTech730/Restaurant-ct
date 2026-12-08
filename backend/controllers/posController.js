@@ -1,4 +1,3 @@
-
 const { sql, getPool } = require("../config/sqlServer");
 const crypto = require("crypto");
 
@@ -21,7 +20,7 @@ const UNIT_CONVERSIONS = {
   piece: { group: "count", factor: 1 },
   pieces: { group: "count", factor: 1 },
   pc: { group: "count", factor: 1 },
-  pcs: { group: "count", factor: 1 }
+  pcs: { group: "count", factor: 1 },
 };
 
 function convertStockQuantity(quantity, fromUnit, toUnit) {
@@ -30,7 +29,7 @@ function convertStockQuantity(quantity, fromUnit, toUnit) {
 
   if (!from || !to || from.group !== to.group) {
     throw new Error(
-      `Cannot convert recipe unit ${fromUnit} to inventory unit ${toUnit}.`
+      `Cannot convert recipe unit ${fromUnit} to inventory unit ${toUnit}.`,
     );
   }
 
@@ -39,7 +38,7 @@ function convertStockQuantity(quantity, fromUnit, toUnit) {
 
 async function deductRecipeStock(
   transaction,
-  { restaurantId, branchId, orderId, userId, items }
+  { restaurantId, branchId, orderId, userId, items },
 ) {
   const menuItemIds = items.map((item) => Number(item.menuItem.id));
 
@@ -89,7 +88,7 @@ async function deductRecipeStock(
 
     orderQuantities.set(
       id,
-      (orderQuantities.get(id) || 0) + Number(item.quantity)
+      (orderQuantities.get(id) || 0) + Number(item.quantity),
     );
   }
 
@@ -97,13 +96,12 @@ async function deductRecipeStock(
   const requirements = new Map();
 
   for (const recipe of recipes) {
-    const menuQuantity =
-      orderQuantities.get(Number(recipe.menu_item_id)) || 0;
+    const menuQuantity = orderQuantities.get(Number(recipe.menu_item_id)) || 0;
 
     const requiredQuantity = convertStockQuantity(
       Number(recipe.quantity_required) * menuQuantity,
       recipe.recipe_unit,
-      recipe.inventory_unit
+      recipe.inventory_unit,
     );
 
     const inventoryId = Number(recipe.inventory_item_id);
@@ -112,7 +110,7 @@ async function deductRecipeStock(
       inventory_item_id: inventoryId,
       item_name: recipe.item_name,
       unit: recipe.inventory_unit,
-      required_quantity: 0
+      required_quantity: 0,
     };
 
     existing.required_quantity += requiredQuantity;
@@ -153,10 +151,7 @@ async function deductRecipeStock(
   `);
 
   const stockMap = new Map(
-    stockResult.recordset.map((row) => [
-      Number(row.inventory_item_id),
-      row
-    ])
+    stockResult.recordset.map((row) => [Number(row.inventory_item_id), row]),
   );
 
   // Validate every ingredient before deducting anything.
@@ -170,7 +165,7 @@ async function deductRecipeStock(
         ingredient: requirement.item_name,
         required: requirement.required_quantity,
         available: 0,
-        unit: requirement.unit
+        unit: requirement.unit,
       });
 
       continue;
@@ -183,7 +178,7 @@ async function deductRecipeStock(
         ingredient: requirement.item_name,
         required: Number(requirement.required_quantity.toFixed(3)),
         available,
-        unit: requirement.unit
+        unit: requirement.unit,
       });
     }
   }
@@ -194,9 +189,9 @@ async function deductRecipeStock(
         insufficient
           .map(
             (item) =>
-              `${item.ingredient} (Required: ${item.required} ${item.unit}, Available: ${item.available} ${item.unit})`
+              `${item.ingredient} (Required: ${item.required} ${item.unit}, Available: ${item.available} ${item.unit})`,
           )
-          .join("; ")
+          .join("; "),
     );
 
     error.statusCode = 409;
@@ -219,8 +214,7 @@ async function deductRecipeStock(
       .input("afterQuantity", sql.Decimal(18, 3), after)
       .input("stockId", sql.BigInt, stock.id)
       .input("restaurantId", sql.BigInt, restaurantId)
-      .input("branchId", sql.BigInt, branchId)
-      .query(`
+      .input("branchId", sql.BigInt, branchId).query(`
         UPDATE branch_inventory
         SET current_quantity = @afterQuantity
         WHERE id = @stockId
@@ -240,10 +234,9 @@ async function deductRecipeStock(
       .input(
         "notes",
         sql.NVarChar(500),
-        `Recipe consumption for order #${orderId}`
+        `Recipe consumption for order #${orderId}`,
       )
-      .input("userId", sql.BigInt, userId)
-      .query(`
+      .input("userId", sql.BigInt, userId).query(`
         INSERT INTO stock_transactions (
           restaurant_id,
           branch_id,
@@ -278,7 +271,7 @@ async function deductRecipeStock(
       ingredient: requirement.item_name,
       quantity,
       unit: requirement.unit,
-      remaining: after
+      remaining: after,
     });
   }
 
@@ -300,8 +293,7 @@ function fromPaise(amount) {
 async function getMembership(userId) {
   const pool = await getPool();
 
-  const result = await pool.request()
-    .input("userId", sql.BigInt, userId)
+  const result = await pool.request().input("userId", sql.BigInt, userId)
     .query(`
       SELECT TOP (1)
         restaurant_id,
@@ -329,7 +321,7 @@ exports.getPosMenu = async (req, res) => {
     if (!Number.isSafeInteger(branchId) || branchId <= 0) {
       return res.status(400).json({
         success: false,
-        message: "Please select a valid branch."
+        message: "Please select a valid branch.",
       });
     }
 
@@ -338,7 +330,7 @@ exports.getPosMenu = async (req, res) => {
     if (!membership) {
       return res.status(403).json({
         success: false,
-        message: "Active restaurant membership not found."
+        message: "Active restaurant membership not found.",
       });
     }
 
@@ -347,7 +339,7 @@ exports.getPosMenu = async (req, res) => {
     if (!allowedRoles.includes(membership.role)) {
       return res.status(403).json({
         success: false,
-        message: "You do not have permission to access POS."
+        message: "You do not have permission to access POS.",
       });
     }
 
@@ -357,16 +349,16 @@ exports.getPosMenu = async (req, res) => {
     ) {
       return res.status(403).json({
         success: false,
-        message: "You do not have access to this branch."
+        message: "You do not have access to this branch.",
       });
     }
 
     const pool = await getPool();
 
-    const branchResult = await pool.request()
+    const branchResult = await pool
+      .request()
       .input("branchId", sql.BigInt, branchId)
-      .input("restaurantId", sql.BigInt, membership.restaurant_id)
-      .query(`
+      .input("restaurantId", sql.BigInt, membership.restaurant_id).query(`
         SELECT TOP (1)
           id,
           branch_code,
@@ -381,14 +373,14 @@ exports.getPosMenu = async (req, res) => {
     if (branchResult.recordset.length === 0) {
       return res.status(404).json({
         success: false,
-        message: "Active branch not found in your restaurant."
+        message: "Active branch not found in your restaurant.",
       });
     }
 
-    const itemsResult = await pool.request()
+    const itemsResult = await pool
+      .request()
       .input("branchId", sql.BigInt, branchId)
-      .input("restaurantId", sql.BigInt, membership.restaurant_id)
-      .query(`
+      .input("restaurantId", sql.BigInt, membership.restaurant_id).query(`
         SELECT
           mi.id,
           mi.category_id,
@@ -420,9 +412,9 @@ exports.getPosMenu = async (req, res) => {
           mi.item_name ASC
       `);
 
-    const categoriesResult = await pool.request()
-      .input("restaurantId", sql.BigInt, membership.restaurant_id)
-      .query(`
+    const categoriesResult = await pool
+      .request()
+      .input("restaurantId", sql.BigInt, membership.restaurant_id).query(`
         SELECT
           id,
           category_name,
@@ -434,9 +426,9 @@ exports.getPosMenu = async (req, res) => {
         ORDER BY display_order ASC, category_name ASC
       `);
 
-    const upiResult = await pool.request()
-      .input("restaurantId", sql.BigInt, membership.restaurant_id)
-      .query(`
+    const upiResult = await pool
+      .request()
+      .input("restaurantId", sql.BigInt, membership.restaurant_id).query(`
         SELECT TOP (1)
           upi_id,
           upi_payee_name,
@@ -451,14 +443,14 @@ exports.getPosMenu = async (req, res) => {
       branch: branchResult.recordset[0],
       categories: categoriesResult.recordset,
       items: itemsResult.recordset,
-      upiSettings: upiResult.recordset[0] || null
+      upiSettings: upiResult.recordset[0] || null,
     });
   } catch (error) {
     console.error("POS menu error:", error);
 
     return res.status(500).json({
       success: false,
-      message: "Unable to load POS menu."
+      message: "Unable to load POS menu.",
     });
   }
 };
@@ -485,7 +477,7 @@ exports.createOrder = async (req, res) => {
       customer_phone,
       delivery_address,
       notes,
-      payments = []
+      payments = [],
     } = req.body;
 
     // --------------------------------------
@@ -497,7 +489,7 @@ exports.createOrder = async (req, res) => {
     if (!Number.isSafeInteger(branchId) || branchId <= 0) {
       return res.status(400).json({
         success: false,
-        message: "Please select a valid branch."
+        message: "Please select a valid branch.",
       });
     }
 
@@ -506,7 +498,7 @@ exports.createOrder = async (req, res) => {
     if (!validOrderTypes.includes(order_type)) {
       return res.status(400).json({
         success: false,
-        message: "Invalid order type."
+        message: "Invalid order type.",
       });
     }
 
@@ -521,21 +513,21 @@ exports.createOrder = async (req, res) => {
     ) {
       return res.status(400).json({
         success: false,
-        message: "Please select a dining table."
+        message: "Please select a dining table.",
       });
     }
 
     if (order_type !== "DINE_IN" && tableId !== null) {
       return res.status(400).json({
         success: false,
-        message: "A table can only be selected for dine-in orders."
+        message: "A table can only be selected for dine-in orders.",
       });
     }
 
     if (!Array.isArray(items) || items.length === 0 || items.length > 100) {
       return res.status(400).json({
         success: false,
-        message: "Add between 1 and 100 order items."
+        message: "Add between 1 and 100 order items.",
       });
     }
 
@@ -555,7 +547,7 @@ exports.createOrder = async (req, res) => {
       ) {
         return res.status(400).json({
           success: false,
-          message: "Invalid menu item or quantity."
+          message: "Invalid menu item or quantity.",
         });
       }
 
@@ -565,7 +557,7 @@ exports.createOrder = async (req, res) => {
     if (new Set(menuItemIds).size !== menuItemIds.length) {
       return res.status(400).json({
         success: false,
-        message: "Each menu item should appear only once in the cart."
+        message: "Each menu item should appear only once in the cart.",
       });
     }
 
@@ -578,7 +570,7 @@ exports.createOrder = async (req, res) => {
     ) {
       return res.status(400).json({
         success: false,
-        message: "Invalid discount amount."
+        message: "Invalid discount amount.",
       });
     }
 
@@ -586,7 +578,7 @@ exports.createOrder = async (req, res) => {
     if (!Array.isArray(payments) || payments.length > 10) {
       return res.status(400).json({
         success: false,
-        message: "Invalid payment details."
+        message: "Invalid payment details.",
       });
     }
 
@@ -601,7 +593,7 @@ exports.createOrder = async (req, res) => {
       ) {
         return res.status(400).json({
           success: false,
-          message: "Invalid payment method or amount."
+          message: "Invalid payment method or amount.",
         });
       }
     }
@@ -615,7 +607,7 @@ exports.createOrder = async (req, res) => {
     if (!membership) {
       return res.status(403).json({
         success: false,
-        message: "Active restaurant membership not found."
+        message: "Active restaurant membership not found.",
       });
     }
 
@@ -624,7 +616,7 @@ exports.createOrder = async (req, res) => {
     if (!allowedRoles.includes(membership.role)) {
       return res.status(403).json({
         success: false,
-        message: "You do not have permission to create orders."
+        message: "You do not have permission to create orders.",
       });
     }
 
@@ -634,16 +626,16 @@ exports.createOrder = async (req, res) => {
     ) {
       return res.status(403).json({
         success: false,
-        message: "You do not have access to this branch."
+        message: "You do not have access to this branch.",
       });
     }
 
     const pool = await getPool();
 
-    const branchResult = await pool.request()
+    const branchResult = await pool
+      .request()
       .input("branchId", sql.BigInt, branchId)
-      .input("restaurantId", sql.BigInt, membership.restaurant_id)
-      .query(`
+      .input("restaurantId", sql.BigInt, membership.restaurant_id).query(`
         SELECT TOP (1) id
         FROM branches
         WHERE id = @branchId
@@ -654,7 +646,7 @@ exports.createOrder = async (req, res) => {
     if (branchResult.recordset.length === 0) {
       return res.status(404).json({
         success: false,
-        message: "Active branch not found."
+        message: "Active branch not found.",
       });
     }
 
@@ -665,11 +657,7 @@ exports.createOrder = async (req, res) => {
     const menuRequest = pool.request();
 
     menuRequest.input("branchId", sql.BigInt, branchId);
-    menuRequest.input(
-      "restaurantId",
-      sql.BigInt,
-      membership.restaurant_id
-    );
+    menuRequest.input("restaurantId", sql.BigInt, membership.restaurant_id);
 
     const menuParameters = menuItemIds.map((id, index) => {
       const name = `menuItem${index}`;
@@ -706,13 +694,11 @@ exports.createOrder = async (req, res) => {
     if (menuItems.length !== menuItemIds.length) {
       return res.status(400).json({
         success: false,
-        message: "One or more menu items are unavailable or invalid."
+        message: "One or more menu items are unavailable or invalid.",
       });
     }
 
-    const menuMap = new Map(
-      menuItems.map((item) => [String(item.id), item])
-    );
+    const menuMap = new Map(menuItems.map((item) => [String(item.id), item]));
 
     // --------------------------------------
     // 4. CALCULATE BILL AMOUNTS
@@ -739,13 +725,13 @@ exports.createOrder = async (req, res) => {
         lineTotalPaise: 0,
         itemNotes: item.item_notes
           ? String(item.item_notes).slice(0, 500)
-          : null
+          : null,
       };
     });
 
     const subtotalPaise = calculatedItems.reduce(
       (sum, item) => sum + item.basePaise,
-      0
+      0,
     );
 
     const discountPaise = toPaise(discount);
@@ -753,7 +739,7 @@ exports.createOrder = async (req, res) => {
     if (discountPaise > subtotalPaise) {
       return res.status(400).json({
         success: false,
-        message: "Discount cannot exceed the subtotal."
+        message: "Discount cannot exceed the subtotal.",
       });
     }
 
@@ -768,9 +754,7 @@ exports.createOrder = async (req, res) => {
             ? 0
             : Math.min(
                 remainingDiscount,
-                Math.round(
-                  (discountPaise * item.basePaise) / subtotalPaise
-                )
+                Math.round((discountPaise * item.basePaise) / subtotalPaise),
               );
 
       item.discountPaise = allocatedDiscount;
@@ -779,33 +763,31 @@ exports.createOrder = async (req, res) => {
       item.taxablePaise = item.basePaise - allocatedDiscount;
 
       // GST is calculated after discount.
-      item.taxPaise = Math.round(
-        (item.taxablePaise * item.gstRate) / 100
-      );
+      item.taxPaise = Math.round((item.taxablePaise * item.gstRate) / 100);
 
       item.lineTotalPaise = item.taxablePaise + item.taxPaise;
     });
 
     const taxPaise = calculatedItems.reduce(
       (sum, item) => sum + item.taxPaise,
-      0
+      0,
     );
 
     const grandTotalPaise = calculatedItems.reduce(
       (sum, item) => sum + item.lineTotalPaise,
-      0
+      0,
     );
 
     // Combined payment attempts cannot exceed bill total.
     const totalAttemptedPaymentPaise = payments.reduce(
       (sum, payment) => sum + toPaise(payment.amount),
-      0
+      0,
     );
 
     if (totalAttemptedPaymentPaise > grandTotalPaise) {
       return res.status(400).json({
         success: false,
-        message: "Combined payments cannot exceed the bill total."
+        message: "Combined payments cannot exceed the bill total.",
       });
     }
 
@@ -840,8 +822,7 @@ exports.createOrder = async (req, res) => {
       const tableResult = await new sql.Request(transaction)
         .input("tableId", sql.BigInt, tableId)
         .input("restaurantId", sql.BigInt, membership.restaurant_id)
-        .input("branchId", sql.BigInt, branchId)
-        .query(`
+        .input("branchId", sql.BigInt, branchId).query(`
           SELECT
             id,
             status
@@ -882,16 +863,27 @@ exports.createOrder = async (req, res) => {
       .input(
         "deliveryAddress",
         sql.NVarChar(sql.MAX),
-        order_type === "DELIVERY" ? delivery_address || null : null
+        order_type === "DELIVERY" ? delivery_address || null : null,
       )
       .input("subtotal", sql.Decimal(18, 2), Number(fromPaise(subtotalPaise)))
       .input("discount", sql.Decimal(18, 2), Number(fromPaise(discountPaise)))
       .input("tax", sql.Decimal(18, 2), Number(fromPaise(taxPaise)))
-      .input("grandTotal", sql.Decimal(18, 2), Number(fromPaise(grandTotalPaise)))
-      .input("amountPaid", sql.Decimal(18, 2), Number(fromPaise(totalPaymentPaise)))
-      .input("balanceDue", sql.Decimal(18, 2), Number(fromPaise(balanceDuePaise)))
-      .input("notes", sql.NVarChar(sql.MAX), notes || null)
-      .query(`
+      .input(
+        "grandTotal",
+        sql.Decimal(18, 2),
+        Number(fromPaise(grandTotalPaise)),
+      )
+      .input(
+        "amountPaid",
+        sql.Decimal(18, 2),
+        Number(fromPaise(totalPaymentPaise)),
+      )
+      .input(
+        "balanceDue",
+        sql.Decimal(18, 2),
+        Number(fromPaise(balanceDuePaise)),
+      )
+      .input("notes", sql.NVarChar(sql.MAX), notes || null).query(`
         INSERT INTO orders (
           restaurant_id,
           branch_id,
@@ -950,7 +942,7 @@ exports.createOrder = async (req, res) => {
       branchId,
       orderId,
       userId,
-      items: calculatedItems
+      items: calculatedItems,
     });
 
     // Mark the selected table occupied within the same transaction.
@@ -958,8 +950,7 @@ exports.createOrder = async (req, res) => {
       const tableUpdate = await new sql.Request(transaction)
         .input("tableId", sql.BigInt, tableId)
         .input("restaurantId", sql.BigInt, membership.restaurant_id)
-        .input("branchId", sql.BigInt, branchId)
-        .query(`
+        .input("branchId", sql.BigInt, branchId).query(`
           UPDATE dining_tables
           SET status = 'OCCUPIED'
           WHERE id = @tableId
@@ -989,14 +980,29 @@ exports.createOrder = async (req, res) => {
         .input("itemName", sql.NVarChar(150), item.menuItem.item_name)
         .input("foodType", sql.NVarChar(20), item.menuItem.food_type)
         .input("quantity", sql.Decimal(18, 3), item.quantity)
-        .input("unitPrice", sql.Decimal(18, 2), Number(fromPaise(toPaise(item.unitPrice))))
+        .input(
+          "unitPrice",
+          sql.Decimal(18, 2),
+          Number(fromPaise(toPaise(item.unitPrice))),
+        )
         .input("gstRate", sql.Decimal(5, 2), item.gstRate)
-        .input("discount", sql.Decimal(18, 2), Number(fromPaise(item.discountPaise)))
-        .input("taxable", sql.Decimal(18, 2), Number(fromPaise(item.taxablePaise)))
+        .input(
+          "discount",
+          sql.Decimal(18, 2),
+          Number(fromPaise(item.discountPaise)),
+        )
+        .input(
+          "taxable",
+          sql.Decimal(18, 2),
+          Number(fromPaise(item.taxablePaise)),
+        )
         .input("tax", sql.Decimal(18, 2), Number(fromPaise(item.taxPaise)))
-        .input("lineTotal", sql.Decimal(18, 2), Number(fromPaise(item.lineTotalPaise)))
-        .input("itemNotes", sql.NVarChar(500), item.itemNotes)
-        .query(`
+        .input(
+          "lineTotal",
+          sql.Decimal(18, 2),
+          Number(fromPaise(item.lineTotalPaise)),
+        )
+        .input("itemNotes", sql.NVarChar(500), item.itemNotes).query(`
           INSERT INTO order_items (
             restaurant_id,
             branch_id,
@@ -1043,8 +1049,7 @@ exports.createOrder = async (req, res) => {
 
       // Cash is received at the counter.
       // Other payment methods remain pending until confirmed.
-      const individualPaymentStatus =
-        method === "CASH" ? "SUCCESS" : "PENDING";
+      const individualPaymentStatus = method === "CASH" ? "SUCCESS" : "PENDING";
 
       const paymentProvider =
         method === "UPI"
@@ -1059,22 +1064,21 @@ exports.createOrder = async (req, res) => {
         .input("orderId", sql.BigInt, orderId)
         .input("method", sql.NVarChar(30), method)
         .input("paymentStatus", sql.NVarChar(30), individualPaymentStatus)
-        .input("amount", sql.Decimal(18, 2), Number(Number(payment.amount).toFixed(2)))
+        .input(
+          "amount",
+          sql.Decimal(18, 2),
+          Number(Number(payment.amount).toFixed(2)),
+        )
         .input(
           "reference",
           sql.NVarChar(255),
           individualPaymentStatus === "SUCCESS"
             ? payment.transaction_reference || null
-            : null
+            : null,
         )
-        .input(
-          "paymentNotes",
-          sql.NVarChar(500),
-          payment.payment_notes || null
-        )
+        .input("paymentNotes", sql.NVarChar(500), payment.payment_notes || null)
         .input("userId", sql.BigInt, userId)
-        .input("paymentProvider", sql.NVarChar(50), paymentProvider)
-        .query(`
+        .input("paymentProvider", sql.NVarChar(50), paymentProvider).query(`
           INSERT INTO order_payments (
             restaurant_id,
             branch_id,
@@ -1111,7 +1115,7 @@ exports.createOrder = async (req, res) => {
         id: paymentResult.recordset[0].id,
         payment_method: method,
         payment_status: individualPaymentStatus,
-        amount: Number(payment.amount).toFixed(2)
+        amount: Number(payment.amount).toFixed(2),
       });
     }
 
@@ -1141,8 +1145,8 @@ exports.createOrder = async (req, res) => {
         amount_paid: fromPaise(totalPaymentPaise),
         balance_due: fromPaise(balanceDuePaise),
         payments: createdPayments,
-        stock_deductions: stockDeductions
-      }
+        stock_deductions: stockDeductions,
+      },
     });
   } catch (error) {
     if (transaction && transactionStarted) {
@@ -1160,7 +1164,7 @@ exports.createOrder = async (req, res) => {
       message: error.statusCode ? error.message : "Unable to create order.",
       ...(error.inventoryDetails
         ? { inventoryDetails: error.inventoryDetails }
-        : {})
+        : {}),
     });
   }
 };
@@ -1179,7 +1183,7 @@ exports.getOrderInvoice = async (req, res) => {
     if (!Number.isSafeInteger(orderId) || orderId <= 0) {
       return res.status(400).json({
         success: false,
-        message: "Please provide a valid order ID."
+        message: "Please provide a valid order ID.",
       });
     }
 
@@ -1188,7 +1192,7 @@ exports.getOrderInvoice = async (req, res) => {
     if (!membership) {
       return res.status(403).json({
         success: false,
-        message: "Active restaurant membership not found."
+        message: "Active restaurant membership not found.",
       });
     }
 
@@ -1197,7 +1201,7 @@ exports.getOrderInvoice = async (req, res) => {
     if (!allowedRoles.includes(membership.role)) {
       return res.status(403).json({
         success: false,
-        message: "You do not have permission to view invoices."
+        message: "You do not have permission to view invoices.",
       });
     }
 
@@ -1207,28 +1211,25 @@ exports.getOrderInvoice = async (req, res) => {
     const orderRequest = pool.request();
 
     orderRequest.input("orderId", sql.BigInt, orderId);
-    orderRequest.input(
-      "restaurantId",
-      sql.BigInt,
-      membership.restaurant_id
-    );
+    orderRequest.input("restaurantId", sql.BigInt, membership.restaurant_id);
 
     let branchCondition = "";
 
     if (membership.branch_id !== null) {
       branchCondition = "AND o.branch_id = @branchId";
 
-      orderRequest.input(
-        "branchId",
-        sql.BigInt,
-        membership.branch_id
-      );
+      orderRequest.input("branchId", sql.BigInt, membership.branch_id);
     }
 
     const orderResult = await orderRequest.query(`
-      SELECT TOP (1)
-        o.*,
-        dt.table_number,
+  SELECT TOP (1)
+    o.*,
+
+    -- Preserve SQL Server local date/time as text (no timezone conversion)
+    CONVERT(varchar(19), o.created_at, 120) AS created_at_local,
+    CONVERT(varchar(19), o.placed_at, 120) AS placed_at_local,
+
+    dt.table_number,
 
         r.legal_name,
         r.display_name,
@@ -1284,22 +1285,18 @@ exports.getOrderInvoice = async (req, res) => {
     if (orderResult.recordset.length === 0) {
       return res.status(404).json({
         success: false,
-        message: "Order not found or you do not have access."
+        message: "Order not found or you do not have access.",
       });
     }
 
     const order = orderResult.recordset[0];
 
     // Load saved order items.
-    const itemsResult = await pool.request()
+    const itemsResult = await pool
+      .request()
       .input("orderId", sql.BigInt, orderId)
-      .input(
-        "restaurantId",
-        sql.BigInt,
-        membership.restaurant_id
-      )
-      .input("branchId", sql.BigInt, order.branch_id)
-      .query(`
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .input("branchId", sql.BigInt, order.branch_id).query(`
         SELECT
           id,
           item_name,
@@ -1321,15 +1318,11 @@ exports.getOrderInvoice = async (req, res) => {
 
     // Load saved payment records.
     // Do not expose provider_signature in invoice responses.
-    const paymentsResult = await pool.request()
+    const paymentsResult = await pool
+      .request()
       .input("orderId", sql.BigInt, orderId)
-      .input(
-        "restaurantId",
-        sql.BigInt,
-        membership.restaurant_id
-      )
-      .input("branchId", sql.BigInt, order.branch_id)
-      .query(`
+      .input("restaurantId", sql.BigInt, membership.restaurant_id)
+      .input("branchId", sql.BigInt, order.branch_id).query(`
         SELECT
           id,
           payment_method,
@@ -1354,15 +1347,15 @@ exports.getOrderInvoice = async (req, res) => {
         ...order,
         display_number: order.invoice_number || order.order_number,
         items: itemsResult.recordset,
-        payments: paymentsResult.recordset
-      }
+        payments: paymentsResult.recordset,
+      },
     });
   } catch (error) {
     console.error("Get order invoice error:", error);
 
     return res.status(500).json({
       success: false,
-      message: "Unable to load invoice details."
+      message: "Unable to load invoice details.",
     });
   }
 };

@@ -4,6 +4,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useNavigate } from "react-router-dom";
 import api from "../../services/api";
 import RestaurantProfile from "../Settings/RestaurantProfile";
+import RolePermissions from "../Settings/RolePermissions";
 import Branches from "../Branches/Branches";
 import BranchSettings from "../Branches/BranchSettings";
 import MenuModule from "../Menu/Menu";
@@ -52,6 +53,7 @@ import {
   SlidersHorizontal,
   Tags,
   Wallet,
+  ShieldCheck,
 } from "lucide-react";
 
 import {
@@ -103,8 +105,8 @@ const navigation = [
     items: [
       { name: "Reports", icon: BarChart3 },
       { name: "Finance", icon: Wallet },
-
       { name: "Settings", icon: Settings },
+      { name: "Role & Permissions", icon: ShieldCheck },
     ],
   },
 ];
@@ -291,6 +293,9 @@ function Dashboard() {
   const restaurantName = restaurant?.name || "My Restaurant";
   const restaurantRole = restaurant?.role || "Owner";
   const canAccessFinance = ["owner", "admin"].includes(
+    String(restaurantRole).toLowerCase(),
+  );
+  const canManagePermissions = ["owner", "admin", "manager"].includes(
     String(restaurantRole).toLowerCase(),
   );
 
@@ -528,9 +533,15 @@ function Dashboard() {
         {/* Navigation */}
         <nav className="sidebar-navigation">
           {navigation.map((group) => {
-            const visibleItems = group.items.filter(
-              (item) => item.name !== "Finance" || canAccessFinance,
-            );
+            const visibleItems = group.items.filter((item) => {
+              if (item.name === "Finance") return canAccessFinance;
+
+              if (item.name === "Role & Permissions") {
+                return canManagePermissions;
+              }
+
+              return true;
+            });
 
             if (visibleItems.length === 0) return null;
 
@@ -606,7 +617,7 @@ function Dashboard() {
               <kbd>⌘ K</kbd>
             </div>
 
-           <NotificationBell onNavigate={handleNavigation} />
+            <NotificationBell onNavigate={handleNavigation} />
 
             {/* User profile */}
             <div className="profile-wrapper">
@@ -1323,6 +1334,18 @@ function Dashboard() {
               <Branches />
             ) : activePage === "Branch Settings" ? (
               <BranchSettings />
+            ) : activePage === "Role & Permissions" ? (
+              canManagePermissions ? (
+                <RolePermissions />
+              ) : (
+                <section className="module-placeholder">
+                  <div className="placeholder-icon">
+                    <ShieldCheck size={30} />
+                  </div>
+                  <h2>Access denied</h2>
+                  <p>You do not have permission to manage role permissions.</p>
+                </section>
+              )
             ) : activePage === "Settings" ? (
               <RestaurantProfile />
             ) : activePage === "Reports" ? (
