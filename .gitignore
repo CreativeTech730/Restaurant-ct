@@ -43,6 +43,7 @@ npm-debug.log*
 
 # Local database and backups
 *.sql
+!/database/013_prevent_duplicate_order_stock_deduction.sql
 *.bak
 
 # IDE and operating system
