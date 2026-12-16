@@ -22,6 +22,7 @@ const branchSettingsRoutes = require("./routes/branchSettingsRoutes");
 const menuRoutes = require("./routes/menuRoutes");
 const posRoutes = require("./routes/posRoutes");
 const ordersRoutes = require("./routes/ordersRoutes");
+const platformRoutes = require("./routes/platformRoutes");
 const tablesRoutes = require("./routes/tablesRoutes");
 const inventoryRoutes = require("./routes/inventoryRoutes");
 const supplierRoutes = require("./routes/supplierRoutes");
@@ -128,6 +129,9 @@ app.use("/api/pos", posRoutes);
 
 // Order management endpoints
 app.use("/api/orders", ordersRoutes);
+
+// Platform endpoints
+app.use("/api/platforms", platformRoutes);
 
 // Table management endpoints
 app.use("/api/tables", tablesRoutes);
