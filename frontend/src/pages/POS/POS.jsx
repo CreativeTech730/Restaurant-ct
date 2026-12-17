@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { QRCodeSVG } from "qrcode.react";
+
 import {
   Search,
   Plus,
@@ -88,7 +88,6 @@ function POS() {
   const [branches, setBranches] = useState([]);
   const [branchId, setBranchId] = useState("1");
   const [branch, setBranch] = useState(null);
-  const [upiSettings, setUpiSettings] = useState(null);
 
   // Dining table selection for dine-in orders
   const [tables, setTables] = useState([]);
@@ -115,6 +114,11 @@ function POS() {
   const [pendingCardOrder, setPendingCardOrder] = useState(null);
   const [cardProcessing, setCardProcessing] = useState(false);
   const [cardResult, setCardResult] = useState(null);
+
+  // Development-only UPI payment simulator state
+  const [pendingUpiTestOrder, setPendingUpiTestOrder] = useState(null);
+  const [upiTestProcessing, setUpiTestProcessing] = useState(false);
+  const [upiTestResult, setUpiTestResult] = useState(null);
 
   // Razorpay online payment state (separate from the local card simulator).
   const [pendingRazorpayOrder, setPendingRazorpayOrder] = useState(null);
@@ -163,7 +167,6 @@ function POS() {
       setBranch(response.data?.branch || null);
       setCategories(getArray(response, "categories"));
       setMenuItems(getArray(response, "items"));
-      setUpiSettings(response.data?.upiSettings || null);
     } catch (err) {
       console.error("POS menu loading error:", err);
       setError(
@@ -172,7 +175,6 @@ function POS() {
       );
       setCategories([]);
       setMenuItems([]);
-      setUpiSettings(null);
     } finally {
       setLoading(false);
     }
@@ -237,7 +239,9 @@ function POS() {
     });
   }, [menuItems, search, activeCategory, foodFilter]);
 
-  const paymentPending = Boolean(pendingCardOrder || pendingRazorpayOrder);
+  const paymentPending = Boolean(
+    pendingCardOrder || pendingRazorpayOrder || pendingUpiTestOrder,
+  );
 
   const addToCart = (item) => {
     if (paymentPending) return;
@@ -343,29 +347,6 @@ function POS() {
 
   const itemCount = cart.reduce((total, item) => total + item.quantity, 0);
 
-  // UPI configuration
-  const upiEnabled = Number(upiSettings?.upi_enabled) === 1;
-
-  const upiId = upiSettings?.upi_id || "";
-
-  const upiPayeeName =
-    upiSettings?.upi_payee_name || branch?.branch_name || "Restaurant";
-
-  // Use the entered payment amount, or the full bill amount.
-  const upiAmount = Number(paymentAmount || grandTotal);
-
-  // Create a dynamic UPI payment URI.
-  const upiPaymentUri =
-    upiEnabled && upiId && upiAmount > 0
-      ? `upi://pay?${new URLSearchParams({
-          pa: upiId,
-          pn: upiPayeeName,
-          am: upiAmount.toFixed(2),
-          cu: "INR",
-          tn: "Restaurant Order Payment",
-        }).toString()}`
-      : "";
-
   const changePaymentMethod = (method) => {
     if (paymentPending) return;
     setPaymentMethod(method);
@@ -434,15 +415,20 @@ function POS() {
       return;
     }
 
-    if (paymentMethod === "CARD" || paymentMethod === "RAZORPAY") {
+    if (
+      paymentMethod === "CARD" ||
+      paymentMethod === "RAZORPAY" ||
+      paymentMethod === "UPI" ||
+      paymentMethod === "UPI_TEST"
+    ) {
       if (amountToPay <= 0) {
-        setError("Enter a valid card payment amount.");
+        setError("Enter a valid payment amount.");
         return;
       }
 
       if (Math.round(amountToPay * 100) !== Math.round(grandTotal * 100)) {
         setError(
-          `Card payment must match the full bill amount of ${formatCurrency(grandTotal)}.`,
+          `Payment must match the full bill amount of ${formatCurrency(grandTotal)}.`,
         );
         return;
       }
@@ -469,10 +455,13 @@ function POS() {
           menu_item_id: item.menu_item_id,
           quantity: item.quantity,
         })),
-        // Card simulator and Razorpay orders are created unpaid.
-        // Their payment is recorded only after the respective confirmation.
+        // Card, UPI test simulator, and Razorpay orders are created unpaid.
+        // Payment is recorded only after the respective confirmation.
         payments:
-          paymentMethod === "CARD" || paymentMethod === "RAZORPAY"
+          paymentMethod === "CARD" ||
+          paymentMethod === "UPI_TEST" ||
+          paymentMethod === "RAZORPAY" ||
+          paymentMethod === "UPI"
             ? []
             : amountToPay > 0
               ? [
@@ -495,7 +484,7 @@ function POS() {
       const createdOrder = response.data.order || response.data;
       const createdOrderId = createdOrder.id || createdOrder.order?.id;
 
-      if (paymentMethod === "RAZORPAY") {
+      if (paymentMethod === "RAZORPAY" || paymentMethod === "UPI") {
         if (!createdOrderId) {
           throw new Error("Order ID was not returned by the server.");
         }
@@ -505,9 +494,14 @@ function POS() {
           amount: amountToPay,
           order: createdOrder,
           table_number: selectedTable?.table_number || null,
+          paymentMethod,
         };
         setPendingRazorpayOrder(razorpayPending);
-        setSuccess("Order created as unpaid. Continue to Razorpay to collect payment.");
+        setSuccess(
+          paymentMethod === "UPI"
+            ? "Order created as unpaid. Continue to Razorpay UPI payment."
+            : "Order created as unpaid. Continue to Razorpay to collect payment.",
+        );
         // Open Checkout only after the unpaid POS order has been saved.
         await handleRazorpayPayment(razorpayPending);
         return;
@@ -528,6 +522,22 @@ function POS() {
         setSuccess(
           "Order created as unpaid. Complete the card simulation below.",
         );
+        return;
+      }
+
+      if (paymentMethod === "UPI_TEST") {
+        if (!createdOrderId) {
+          throw new Error("Order ID was not returned by the server.");
+        }
+
+        setPendingUpiTestOrder({
+          id: createdOrderId,
+          amount: amountToPay,
+          order: createdOrder,
+          table_number: selectedTable?.table_number || null,
+        });
+        setUpiTestResult(null);
+        setSuccess("Order created as unpaid. Choose a UPI test result below.");
         return;
       }
 
@@ -647,10 +657,16 @@ function POS() {
       // Create the gateway order once. Reuse it when the cashier retries
       // after closing Checkout or after a failed attempt.
       if (!checkoutData) {
-        const orderResponse = await api.post("/pos/payments/razorpay/order", {
-          order_id: pendingOrder.id,
-          amount: pendingOrder.amount,
-        });
+        const isUpiPayment = pendingOrder.paymentMethod === "UPI";
+        const orderResponse = await api.post(
+          isUpiPayment
+            ? "/pos/payments/razorpay/upi/order"
+            : "/pos/payments/razorpay/order",
+          {
+            order_id: pendingOrder.id,
+            amount: pendingOrder.amount,
+          },
+        );
 
         checkoutData = orderResponse.data;
         if (
@@ -675,6 +691,16 @@ function POS() {
         name: checkoutData.restaurant_name || "Restaurant",
         description: `POS Order #${pendingOrder.id}`,
         order_id: checkoutData.razorpay_order_id,
+        ...(pendingOrder.paymentMethod === "UPI"
+          ? {
+              method: {
+                upi: true,
+                card: false,
+                netbanking: false,
+                wallet: false,
+              },
+            }
+          : {}),
         handler: async (paymentResponse) => {
           try {
             setRazorpayProcessing(true);
@@ -806,6 +832,81 @@ function POS() {
       );
     } finally {
       setCardProcessing(false);
+    }
+  };
+
+  const handleSimulateUpiPayment = async (outcome) => {
+    if (!pendingUpiTestOrder || upiTestProcessing) return;
+
+    setUpiTestProcessing(true);
+    setError("");
+    setSuccess("");
+    setUpiTestResult(null);
+
+    try {
+      const response = await api.post("/pos/payments/simulator/upi", {
+        order_id: pendingUpiTestOrder.id,
+        amount: pendingUpiTestOrder.amount,
+        outcome,
+      });
+
+      if (!response.data?.success) {
+        throw new Error(response.data?.message || "UPI simulation failed.");
+      }
+
+      setUpiTestResult(response.data);
+
+      if (outcome !== "SUCCESS") {
+        setError(response.data.message || `Simulated UPI ${outcome.toLowerCase()}.`);
+        return;
+      }
+
+      setSuccess(response.data.message || "UPI payment successful.");
+      setInvoiceLoading(true);
+      setInvoiceError("");
+      setInvoiceData(null);
+
+      try {
+        const invoiceResponse = await api.get(
+          `/pos/orders/${pendingUpiTestOrder.id}/invoice`,
+        );
+        if (invoiceResponse.data?.success && invoiceResponse.data?.invoice) {
+          setInvoiceData(invoiceResponse.data.invoice);
+        } else {
+          setInvoiceError("Payment was recorded, but invoice details could not be loaded.");
+        }
+      } catch (invoiceErr) {
+        console.error("UPI invoice loading error:", invoiceErr);
+        setInvoiceError(
+          invoiceErr.response?.data?.message ||
+            "Payment was recorded, but invoice details could not be loaded.",
+        );
+      } finally {
+        setInvoiceLoading(false);
+      }
+
+      setCompletedOrder({
+        ...pendingUpiTestOrder.order,
+        table_number: pendingUpiTestOrder.table_number,
+      });
+      setPendingUpiTestOrder(null);
+      setCart([]);
+      setSelectedTableId("");
+      setDiscount("0");
+      setPaymentAmount("");
+      setCustomerName("");
+      setCustomerPhone("");
+      setDeliveryAddress("");
+      loadTables(branchId);
+    } catch (err) {
+      console.error("UPI simulation error:", err);
+      setError(
+        err.response?.data?.message ||
+          err.message ||
+          "Unable to simulate UPI payment.",
+      );
+    } finally {
+      setUpiTestProcessing(false);
     }
   };
 
@@ -1632,6 +1733,15 @@ function POS() {
               </button>
 
               <button
+                className={paymentMethod === "UPI_TEST" ? "active" : ""}
+                onClick={() => changePaymentMethod("UPI_TEST")}
+                disabled={paymentPending}
+              >
+                <Smartphone size={18} />
+                UPI Test
+              </button>
+
+              <button
                 className={paymentMethod === "CARD" ? "active" : ""}
                 onClick={() => changePaymentMethod("CARD")}
                 disabled={paymentPending}
@@ -1652,53 +1762,16 @@ function POS() {
 
             {paymentMethod === "UPI" && (
               <div className="pos-upi-panel">
-                {upiEnabled && upiId && upiPaymentUri ? (
-                  <>
-                    <div className="pos-upi-heading">
-                      <Smartphone size={19} />
-                      <div>
-                        <strong>Scan and Pay</strong>
-                        <span>Use any UPI payment app</span>
-                      </div>
-                    </div>
-
-                    <div className="pos-upi-qr">
-                      <QRCodeSVG
-                        value={upiPaymentUri}
-                        size={190}
-                        level="H"
-                        includeMargin
-                      />
-                    </div>
-
-                    <div className="pos-upi-amount">
-                      <span>Amount to pay</span>
-                      <strong>{formatCurrency(upiAmount)}</strong>
-                    </div>
-
-                    <div className="pos-upi-details">
-                      <span>Payee name</span>
-                      <strong>{upiPayeeName}</strong>
-
-                      <span>UPI ID</span>
-                      <strong>{upiId}</strong>
-                    </div>
-
-                    <div className="pos-upi-instruction">
-                      <CheckCircle2 size={16} />
-                      Scan the QR and complete the payment using your UPI app.
-                    </div>
-                  </>
-                ) : (
-                  <div className="pos-upi-unavailable">
-                    <Smartphone size={25} />
-                    <strong>UPI is not configured</strong>
-                    <p>
-                      Please add a valid UPI ID and enable UPI payments in
-                      Restaurant Settings.
-                    </p>
+                <div className="pos-upi-heading">
+                  <Smartphone size={19} />
+                  <div>
+                    <strong>Razorpay UPI Payment</strong>
+                    <span>UPI payment options will open through Razorpay Checkout.</span>
                   </div>
-                )}
+                </div>
+                <p className="pos-payment-hint">
+                  The order will remain unpaid until Razorpay confirms the payment.
+                </p>
               </div>
             )}
 
@@ -1725,12 +1798,14 @@ function POS() {
 
             <p className="pos-payment-hint">
               {paymentMethod === "UPI"
-                ? "Check that the customer has completed the UPI payment before placing the order."
-                : paymentMethod === "CARD"
-                  ? "A development-only card simulation will appear after the order is created."
-                  : paymentMethod === "RAZORPAY"
-                    ? "Razorpay Checkout will open after the unpaid order is created. Payment is confirmed by your backend."
-                    : "Amount to be collected from the customer."}
+                ? "Razorpay UPI Checkout will open after the unpaid order is created. Payment is confirmed by your backend."
+                : paymentMethod === "UPI_TEST"
+                  ? "Development-only UPI simulator. No real UPI app, QR scan, or money transfer is required."
+                  : paymentMethod === "CARD"
+                    ? "A development-only card simulation will appear after the order is created."
+                    : paymentMethod === "RAZORPAY"
+                      ? "Razorpay Checkout will open after the unpaid order is created. Payment is confirmed by your backend."
+                      : "Amount to be collected from the customer."}
             </p>
           </div>
 
@@ -1739,7 +1814,11 @@ function POS() {
               <div className="pos-card-simulator-heading">
                 <CreditCard size={20} />
                 <div>
-                  <h3>Razorpay Online Payment</h3>
+                  <h3>
+                    {pendingRazorpayOrder.paymentMethod === "UPI"
+                      ? "Razorpay UPI Payment"
+                      : "Razorpay Online Payment"}
+                  </h3>
                   <p>Test Mode or live payment, based on your backend keys.</p>
                 </div>
               </div>
@@ -1755,11 +1834,73 @@ function POS() {
                 onClick={() => handleRazorpayPayment(pendingRazorpayOrder)}
                 disabled={razorpayProcessing}
               >
-                {razorpayProcessing ? "Opening Razorpay..." : "Retry Razorpay Payment"}
+                {razorpayProcessing
+                  ? "Opening Razorpay..."
+                  : pendingRazorpayOrder.paymentMethod === "UPI"
+                    ? "Retry UPI Payment"
+                    : "Retry Razorpay Payment"}
               </button>
               <p className="pos-payment-hint">
                 This order remains unpaid until Razorpay payment verification succeeds.
               </p>
+            </div>
+          )}
+
+          {pendingUpiTestOrder && (
+            <div className="pos-card-simulator pos-upi-test-simulator">
+              <div className="pos-card-simulator-heading">
+                <Smartphone size={20} />
+                <div>
+                  <h3>Development UPI Simulator</h3>
+                  <p>No real UPI app, QR scan, or money transfer required.</p>
+                </div>
+              </div>
+
+              <div className="pos-card-simulator-summary">
+                <span>Order #{pendingUpiTestOrder.id}</span>
+                <strong>{formatCurrency(pendingUpiTestOrder.amount)}</strong>
+              </div>
+
+              <button
+                type="button"
+                className="pos-place-order"
+                onClick={() => handleSimulateUpiPayment("SUCCESS")}
+                disabled={upiTestProcessing}
+              >
+                {upiTestProcessing ? "Processing..." : "Simulate UPI Success"}
+              </button>
+
+              <button
+                type="button"
+                className="pos-card-decline-button"
+                onClick={() => handleSimulateUpiPayment("FAILURE")}
+                disabled={upiTestProcessing}
+              >
+                Simulate UPI Failure
+              </button>
+
+              <button
+                type="button"
+                className="pos-card-decline-button"
+                onClick={() => handleSimulateUpiPayment("PENDING")}
+                disabled={upiTestProcessing}
+              >
+                Simulate UPI Pending
+              </button>
+
+              {upiTestResult && (
+                <p className="pos-card-simulator-result">
+                  {upiTestResult.message}
+                  <br />
+                  Payment status: {upiTestResult.payment_status}
+                  {upiTestResult.balance_due !== undefined && (
+                    <>
+                      <br />
+                      Remaining balance: {formatCurrency(upiTestResult.balance_due)}
+                    </>
+                  )}
+                </p>
+              )}
             </div>
           )}
 
@@ -1832,7 +1973,13 @@ function POS() {
             ) : (
               <>
                 <Receipt size={19} />
-                {paymentMethod === "RAZORPAY" ? "Create order & pay" : "Place order"} · {formatCurrency(grandTotal)}
+                {paymentMethod === "UPI" || paymentMethod === "RAZORPAY"
+                  ? paymentMethod === "UPI"
+                    ? "Create order & pay with UPI"
+                    : "Create order & pay online"
+                  : paymentMethod === "UPI_TEST"
+                    ? "Create order & test UPI"
+                    : "Place order"} · {formatCurrency(grandTotal)}
               </>
             )}
           </button>

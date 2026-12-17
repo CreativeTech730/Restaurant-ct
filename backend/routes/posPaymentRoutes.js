@@ -4,18 +4,26 @@ const router = express.Router();
 
 const {
   createRazorpayOrder,
+  createRazorpayUpiOrder,
   verifyRazorpayPayment,
   confirmTerminalPayment,
   confirmUpiPayment,
 } = require("../controllers/posPaymentController");
 
 const {
+  simulateUpiPayment,
+} = require("../controllers/posPaymentSimulatorController");
+
+const {
   simulateCardPayment,
 } = require("../controllers/posPaymentSimulatorController");
 
-// Razorpay online payments
+// Razorpay Online Checkout
 router.post("/razorpay/order", createRazorpayOrder);
 router.post("/razorpay/verify", verifyRazorpayPayment);
+
+// Independent Razorpay UPI
+router.post("/razorpay/upi/order", createRazorpayUpiOrder);
 
 // Physical card machine
 router.post("/terminal/confirm", confirmTerminalPayment);
@@ -23,7 +31,8 @@ router.post("/terminal/confirm", confirmTerminalPayment);
 // Manual UPI confirmation
 router.post("/upi/confirm", confirmUpiPayment);
 
-// Local development card simulator
+// Development card simulator
 router.post("/simulator/card", simulateCardPayment);
 
+router.post("/simulator/upi", simulateUpiPayment);
 module.exports = router;

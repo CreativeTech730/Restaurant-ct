@@ -1276,3 +1276,16 @@
 
 
 /* POS receipt is printed in an isolated window from POS.jsx. */
+
+.pos-upi-test-simulator {
+  border-color: #86b7fe;
+  background: #f5f9ff;
+}
+
+.pos-upi-test-simulator .pos-card-simulator-heading {
+  color: #1756a9;
+}
+
+.pos-upi-test-simulator button {
+  margin-top: 8px;
+}

@@ -7,18 +7,26 @@ const fromPaise = (value) => (value / 100).toFixed(2);
 
 const allowedRoles = ["owner", "admin", "manager", "cashier"];
 
+function normalizeRazorpayPaymentMethod(providerMethod) {
+  const method = String(providerMethod || "").toLowerCase();
+
+  const methodMap = {
+    card: "CARD",
+    netbanking: "BANK_TRANSFER",
+    upi: "UPI",
+    wallet: "OTHER",
+  };
+
+  return methodMap[method] || null;
+}
+
 function getRazorpay() {
   const keyId = process.env.RAZORPAY_KEY_ID;
   const keySecret = process.env.RAZORPAY_KEY_SECRET;
 
-  console.log("Key ID:", keyId);
-  console.log("Key ID length:", keyId.length);
-  console.log("Secret length:", keySecret.length);
-  console.log("Secret has spaces:", keySecret !== keySecret.trim());
-  
   if (!keyId || !keySecret) {
     const error = new Error(
-      "Online card payments are not configured. Add Razorpay API keys to backend/.env.",
+      "Razorpay payments are not configured. Add Razorpay API keys to backend/.env.",
     );
     error.statusCode = 503;
     throw error;
@@ -196,6 +204,17 @@ exports.createRazorpayOrder = async (req, res) => {
     const orderId = Number(req.body.order_id);
     const amount = Number(req.body.amount);
 
+    const paymentMethod = String(
+      req.body.payment_method || "CARD",
+    ).toUpperCase();
+
+    if (!["CARD", "UPI"].includes(paymentMethod)) {
+      return res.status(400).json({
+        success: false,
+        message: "Unsupported Razorpay payment method.",
+      });
+    }
+
     if (
       !Number.isSafeInteger(orderId) ||
       orderId <= 0 ||
@@ -205,7 +224,7 @@ exports.createRazorpayOrder = async (req, res) => {
     ) {
       return res.status(400).json({
         success: false,
-        message: "Enter a valid order and card payment amount.",
+        message: "Enter a valid order and payment amount.",
       });
     }
 
@@ -220,7 +239,7 @@ exports.createRazorpayOrder = async (req, res) => {
     if (amountPaise > balancePaise) {
       return res.status(400).json({
         success: false,
-        message: "Card amount cannot exceed the remaining balance.",
+        message: "Payment amount cannot exceed the remaining balance.",
       });
     }
 
@@ -245,6 +264,7 @@ exports.createRazorpayOrder = async (req, res) => {
       .input("orderId", sql.BigInt, orderId)
       .input("amount", sql.Decimal(18, 2), fromPaise(amountPaise))
       .input("gatewayOrderId", sql.NVarChar(255), gatewayOrder.id)
+      .input("paymentMethod", sql.NVarChar(30), paymentMethod)
       .input("userId", sql.BigInt, req.user.userId).query(`
         INSERT INTO order_payments (
           restaurant_id,
@@ -264,11 +284,15 @@ exports.createRazorpayOrder = async (req, res) => {
           @restaurantId,
           @branchId,
           @orderId,
-          'CARD',
+          @paymentMethod,
           'PENDING',
           @amount,
           @gatewayOrderId,
-          'Razorpay Checkout initiated',
+          CASE
+            WHEN @paymentMethod = 'UPI'
+            THEN 'Razorpay UPI Checkout initiated'
+            ELSE 'Razorpay Checkout initiated'
+          END,
           @userId,
           NULL,
           'RAZORPAY',
@@ -284,6 +308,7 @@ exports.createRazorpayOrder = async (req, res) => {
       razorpay_order_id: gatewayOrder.id,
       restaurant_name: process.env.PAYMENT_BRAND_NAME || "Restaurant",
       order_id: orderId,
+      payment_method: paymentMethod,
     });
   } catch (error) {
     console.error("Create Razorpay order error:", error);
@@ -295,6 +320,16 @@ exports.createRazorpayOrder = async (req, res) => {
         : "Unable to start online card payment.",
     });
   }
+};
+
+// Dedicated UPI order endpoint
+exports.createRazorpayUpiOrder = (req, res) => {
+  req.body = {
+    ...(req.body || {}),
+    payment_method: "UPI",
+  };
+
+  return exports.createRazorpayOrder(req, res);
 };
 
 // ========================================
@@ -350,6 +385,7 @@ exports.verifyRazorpayPayment = async (req, res) => {
           branch_id,
           order_id,
           payment_status,
+          payment_method,
           amount
         FROM order_payments
         WHERE provider_order_id = @gatewayOrderId
@@ -379,16 +415,24 @@ exports.verifyRazorpayPayment = async (req, res) => {
 
     const providerPayment = await client.payments.fetch(gatewayPaymentId);
 
+    const actualPaymentMethod = normalizeRazorpayPaymentMethod(
+      providerPayment.method,
+    );
+
     if (
       providerPayment.order_id !== gatewayOrderId ||
       providerPayment.status !== "captured" ||
       providerPayment.currency !== "INR" ||
-      Number(providerPayment.amount) !== toPaise(payment.amount)
+      Number(providerPayment.amount) !== toPaise(payment.amount) ||
+      !actualPaymentMethod ||
+      (payment.payment_method === "UPI" && actualPaymentMethod !== "UPI")
     ) {
       return res.status(409).json({
         success: false,
         message:
-          "Captured card payment does not match this POS payment attempt.",
+          payment.payment_method === "UPI"
+            ? "Captured UPI payment does not match this POS payment attempt."
+            : "Captured Razorpay payment does not match this POS payment attempt.",
       });
     }
 
@@ -416,16 +460,18 @@ exports.verifyRazorpayPayment = async (req, res) => {
       await new sql.Request(transaction)
         .input("gatewayPaymentId", sql.NVarChar(255), gatewayPaymentId)
         .input("signature", sql.NVarChar(500), signature)
+        .input("paymentMethod", sql.NVarChar(30), actualPaymentMethod)
         .input("paymentId", sql.BigInt, lockedPayment.id).query(`
-          UPDATE order_payments
-          SET payment_status = 'SUCCESS',
-              transaction_reference = @gatewayPaymentId,
-              provider_payment_id = @gatewayPaymentId,
-              provider_signature = @signature,
-              payment_notes = 'Razorpay payment captured and signature verified',
-              paid_at = SYSDATETIME()
-          WHERE id = @paymentId
-        `);
+      UPDATE order_payments
+      SET payment_status = 'SUCCESS',
+          payment_method = @paymentMethod,
+          transaction_reference = @gatewayPaymentId,
+          provider_payment_id = @gatewayPaymentId,
+          provider_signature = @signature,
+          payment_notes = 'Razorpay payment captured and signature verified',
+          paid_at = SYSDATETIME()
+      WHERE id = @paymentId
+    `);
     }
 
     const totals = await updateOrderPaymentTotals(
@@ -440,8 +486,9 @@ exports.verifyRazorpayPayment = async (req, res) => {
 
     return res.json({
       success: true,
-      message: "Card payment verified successfully.",
+      message: `${actualPaymentMethod} payment verified successfully.`,
       order_id: payment.order_id,
+      payment_method: actualPaymentMethod,
       ...totals,
     });
   } catch (error) {
@@ -613,9 +660,8 @@ exports.confirmTerminalPayment = async (req, res) => {
 // POST /api/pos/payments/upi/confirm
 // ========================================
 
-// Records cashier confirmation after checking the credit
-// in the restaurant's merchant UPI app.
-// This is NOT automatic bank verification.
+// This is a manual cashier confirmation.
+// It is NOT automatic bank verification.
 
 exports.confirmUpiPayment = async (req, res) => {
   let transaction;
@@ -649,7 +695,6 @@ exports.confirmUpiPayment = async (req, res) => {
     transaction = new sql.Transaction(pool);
     await transaction.begin();
 
-    // Lock the order to prevent simultaneous payment confirmations.
     const lockedOrders = await new sql.Request(transaction)
       .input("orderId", sql.BigInt, orderId)
       .input("restaurantId", sql.BigInt, membership.restaurant_id)
@@ -675,7 +720,6 @@ exports.confirmUpiPayment = async (req, res) => {
       throw error;
     }
 
-    // Find the pending UPI payment belonging to this order.
     const paymentResult = await new sql.Request(transaction)
       .input("paymentId", sql.BigInt, paymentId)
       .input("restaurantId", sql.BigInt, membership.restaurant_id)
@@ -699,21 +743,12 @@ exports.confirmUpiPayment = async (req, res) => {
 
     const payment = paymentResult.recordset[0];
 
-    if (payment.payment_method !== "UPI") {
-      const error = new Error(
-        "The selected payment record is not a UPI payment.",
-      );
-      error.statusCode = 409;
-      throw error;
-    }
-
     if (payment.payment_status !== "PENDING") {
       const error = new Error("This UPI payment is no longer pending.");
       error.statusCode = 409;
       throw error;
     }
 
-    // Prevent the same UTR from being used twice.
     const duplicateResult = await new sql.Request(transaction)
       .input("restaurantId", sql.BigInt, membership.restaurant_id)
       .input("utr", sql.NVarChar(150), utr).query(`
@@ -730,7 +765,6 @@ exports.confirmUpiPayment = async (req, res) => {
       throw error;
     }
 
-    // Mark the pending payment as successful.
     await new sql.Request(transaction)
       .input("utr", sql.NVarChar(150), utr)
       .input("paymentId", sql.BigInt, paymentId).query(`
@@ -848,17 +882,18 @@ exports.razorpayWebhook = async (req, res) => {
       .request()
       .input("gatewayOrderId", sql.NVarChar(255), providerPayment.order_id)
       .query(`
-        SELECT
-          id,
-          restaurant_id,
-          branch_id,
-          order_id,
-          payment_status,
-          amount
-        FROM order_payments
-        WHERE provider_order_id = @gatewayOrderId
-          AND payment_provider = 'RAZORPAY'
-      `);
+    SELECT
+      id,
+      restaurant_id,
+      branch_id,
+      order_id,
+      payment_status,
+      payment_method,
+      amount
+    FROM order_payments
+    WHERE provider_order_id = @gatewayOrderId
+      AND payment_provider = 'RAZORPAY'
+  `);
 
     if (!paymentResult.recordset.length) {
       return res.status(200).json({
@@ -869,16 +904,22 @@ exports.razorpayWebhook = async (req, res) => {
 
     const payment = paymentResult.recordset[0];
 
+    const actualPaymentMethod = normalizeRazorpayPaymentMethod(
+      providerPayment.method,
+    );
+
     if (
       providerPayment.currency !== "INR" ||
-      Number(providerPayment.amount) !== toPaise(payment.amount)
+      Number(providerPayment.amount) !== toPaise(payment.amount) ||
+      !actualPaymentMethod ||
+      (payment.payment_method === "UPI" && actualPaymentMethod !== "UPI")
     ) {
       return res.status(400).json({
         success: false,
-        message:
-          "Webhook payment amount does not match the POS payment attempt.",
+        message: "Webhook payment does not match the POS payment attempt.",
       });
     }
+    
 
     transaction = new sql.Transaction(pool);
     await transaction.begin();
@@ -899,15 +940,17 @@ exports.razorpayWebhook = async (req, res) => {
     ) {
       await new sql.Request(transaction)
         .input("providerPaymentId", sql.NVarChar(255), providerPayment.id)
+        .input("paymentMethod", sql.NVarChar(30), actualPaymentMethod)
         .input("paymentId", sql.BigInt, payment.id).query(`
-          UPDATE order_payments
-          SET payment_status = 'SUCCESS',
-              transaction_reference = @providerPaymentId,
-              provider_payment_id = @providerPaymentId,
-              payment_notes = 'Captured via Razorpay webhook',
-              paid_at = SYSDATETIME()
-          WHERE id = @paymentId
-        `);
+    UPDATE order_payments
+    SET payment_status = 'SUCCESS',
+        payment_method = @paymentMethod,
+        transaction_reference = @providerPaymentId,
+        provider_payment_id = @providerPaymentId,
+        payment_notes = 'Captured via Razorpay webhook',
+        paid_at = SYSDATETIME()
+    WHERE id = @paymentId
+  `);
     }
 
     await updateOrderPaymentTotals(
