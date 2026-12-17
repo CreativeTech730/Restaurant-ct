@@ -22,6 +22,8 @@ import Reports from "../Reports/Reports";
 import Recipes from "../Recipes/Recipes";
 import FinanceDashboard from "../Finance/FinanceDashboard";
 import NotificationBell from "../../components/NotificationBell";
+import OnlineDelivery from "../OnlineDelivery/OnlineDelivery";
+import OnlineOrders from "../OnlineOrders/OnlineOrders";
 
 import {
   LayoutDashboard,
@@ -98,6 +100,8 @@ const navigation = [
       { name: "Staff", icon: UserRound },
       { name: "Branches", icon: Building2 },
       { name: "Branch Settings", icon: SlidersHorizontal },
+      { name: "Online Delivery", icon: ShoppingBag },
+      { name: "Online Orders", icon: ClipboardList },
     ],
   },
   {
@@ -1324,6 +1328,10 @@ function Dashboard() {
               <Recipes />
             ) : activePage === "Purchases" ? (
               <Purchases />
+            ) : activePage === "Online Delivery" ? (
+              <OnlineDelivery />
+            ) : activePage === "Online Orders" ? (
+              <OnlineOrders />
             ) : activePage === "Suppliers" ? (
               <Suppliers />
             ) : activePage === "Customers" ? (

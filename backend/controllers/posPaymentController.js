@@ -1,4 +1,3 @@
-
 const crypto = require("crypto");
 const Razorpay = require("razorpay");
 const { sql, getPool } = require("../config/sqlServer");
@@ -12,9 +11,14 @@ function getRazorpay() {
   const keyId = process.env.RAZORPAY_KEY_ID;
   const keySecret = process.env.RAZORPAY_KEY_SECRET;
 
+  console.log("Key ID:", keyId);
+  console.log("Key ID length:", keyId.length);
+  console.log("Secret length:", keySecret.length);
+  console.log("Secret has spaces:", keySecret !== keySecret.trim());
+  
   if (!keyId || !keySecret) {
     const error = new Error(
-      "Online card payments are not configured. Add Razorpay API keys to backend/.env."
+      "Online card payments are not configured. Add Razorpay API keys to backend/.env.",
     );
     error.statusCode = 503;
     throw error;
@@ -41,8 +45,7 @@ async function getAuthorizedOrder(userId, orderId) {
 
   const membershipResult = await pool
     .request()
-    .input("userId", sql.BigInt, userId)
-    .query(`
+    .input("userId", sql.BigInt, userId).query(`
       SELECT TOP (1)
         restaurant_id,
         branch_id,
@@ -57,7 +60,7 @@ async function getAuthorizedOrder(userId, orderId) {
 
   if (!memberships.length || !allowedRoles.includes(memberships[0].role)) {
     const error = new Error(
-      "You do not have permission to collect this payment."
+      "You do not have permission to collect this payment.",
     );
     error.statusCode = 403;
     throw error;
@@ -68,8 +71,7 @@ async function getAuthorizedOrder(userId, orderId) {
   const orderResult = await pool
     .request()
     .input("orderId", sql.BigInt, orderId)
-    .input("restaurantId", sql.BigInt, membership.restaurant_id)
-    .query(`
+    .input("restaurantId", sql.BigInt, membership.restaurant_id).query(`
       SELECT
         id,
         restaurant_id,
@@ -114,13 +116,12 @@ async function updateOrderPaymentTotals(
   connection,
   restaurantId,
   branchId,
-  orderId
+  orderId,
 ) {
   const orderResult = await getRequest(connection)
     .input("orderId", sql.BigInt, orderId)
     .input("restaurantId", sql.BigInt, restaurantId)
-    .input("branchId", sql.BigInt, branchId)
-    .query(`
+    .input("branchId", sql.BigInt, branchId).query(`
       SELECT grand_total
       FROM orders WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
       WHERE id = @orderId
@@ -135,8 +136,7 @@ async function updateOrderPaymentTotals(
   const paymentsResult = await getRequest(connection)
     .input("restaurantId", sql.BigInt, restaurantId)
     .input("branchId", sql.BigInt, branchId)
-    .input("orderId", sql.BigInt, orderId)
-    .query(`
+    .input("orderId", sql.BigInt, orderId).query(`
       SELECT COALESCE(SUM(amount), 0) AS paid
       FROM order_payments
       WHERE restaurant_id = @restaurantId
@@ -155,11 +155,7 @@ async function updateOrderPaymentTotals(
   const balancePaise = totalPaise - paidPaise;
 
   const status =
-    paidPaise === 0
-      ? "UNPAID"
-      : balancePaise === 0
-        ? "PAID"
-        : "PARTIAL";
+    paidPaise === 0 ? "UNPAID" : balancePaise === 0 ? "PAID" : "PARTIAL";
 
   await getRequest(connection)
     .input("amountPaid", sql.Decimal(18, 2), fromPaise(paidPaise))
@@ -167,8 +163,7 @@ async function updateOrderPaymentTotals(
     .input("paymentStatus", sql.NVarChar(20), status)
     .input("orderId", sql.BigInt, orderId)
     .input("restaurantId", sql.BigInt, restaurantId)
-    .input("branchId", sql.BigInt, branchId)
-    .query(`
+    .input("branchId", sql.BigInt, branchId).query(`
       UPDATE orders
       SET amount_paid = @amountPaid,
           balance_due = @balanceDue,
@@ -216,7 +211,7 @@ exports.createRazorpayOrder = async (req, res) => {
 
     const { membership, order } = await getAuthorizedOrder(
       req.user.userId,
-      orderId
+      orderId,
     );
 
     const amountPaise = toPaise(amount);
@@ -250,8 +245,7 @@ exports.createRazorpayOrder = async (req, res) => {
       .input("orderId", sql.BigInt, orderId)
       .input("amount", sql.Decimal(18, 2), fromPaise(amountPaise))
       .input("gatewayOrderId", sql.NVarChar(255), gatewayOrder.id)
-      .input("userId", sql.BigInt, req.user.userId)
-      .query(`
+      .input("userId", sql.BigInt, req.user.userId).query(`
         INSERT INTO order_payments (
           restaurant_id,
           branch_id,
@@ -349,8 +343,7 @@ exports.verifyRazorpayPayment = async (req, res) => {
 
     const paymentResult = await pool
       .request()
-      .input("gatewayOrderId", sql.NVarChar(255), gatewayOrderId)
-      .query(`
+      .input("gatewayOrderId", sql.NVarChar(255), gatewayOrderId).query(`
         SELECT
           id,
           restaurant_id,
@@ -374,7 +367,7 @@ exports.verifyRazorpayPayment = async (req, res) => {
 
     const { membership } = await getAuthorizedOrder(
       req.user.userId,
-      payment.order_id
+      payment.order_id,
     );
 
     if (Number(membership.restaurant_id) !== Number(payment.restaurant_id)) {
@@ -402,9 +395,11 @@ exports.verifyRazorpayPayment = async (req, res) => {
     transaction = new sql.Transaction(pool);
     await transaction.begin();
 
-    const lockedResult = await new sql.Request(transaction)
-      .input("gatewayOrderId", sql.NVarChar(255), gatewayOrderId)
-      .query(`
+    const lockedResult = await new sql.Request(transaction).input(
+      "gatewayOrderId",
+      sql.NVarChar(255),
+      gatewayOrderId,
+    ).query(`
         SELECT id, payment_status
         FROM order_payments WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
         WHERE provider_order_id = @gatewayOrderId
@@ -421,8 +416,7 @@ exports.verifyRazorpayPayment = async (req, res) => {
       await new sql.Request(transaction)
         .input("gatewayPaymentId", sql.NVarChar(255), gatewayPaymentId)
         .input("signature", sql.NVarChar(500), signature)
-        .input("paymentId", sql.BigInt, lockedPayment.id)
-        .query(`
+        .input("paymentId", sql.BigInt, lockedPayment.id).query(`
           UPDATE order_payments
           SET payment_status = 'SUCCESS',
               transaction_reference = @gatewayPaymentId,
@@ -438,7 +432,7 @@ exports.verifyRazorpayPayment = async (req, res) => {
       transaction,
       payment.restaurant_id,
       payment.branch_id,
-      payment.order_id
+      payment.order_id,
     );
 
     await transaction.commit();
@@ -481,7 +475,7 @@ exports.confirmTerminalPayment = async (req, res) => {
     const reference = String(req.body.terminal_reference || "").trim();
 
     const terminalName = String(
-      req.body.terminal_name || "External card machine"
+      req.body.terminal_name || "External card machine",
     )
       .trim()
       .slice(0, 100);
@@ -504,7 +498,7 @@ exports.confirmTerminalPayment = async (req, res) => {
 
     const { membership, order } = await getAuthorizedOrder(
       req.user.userId,
-      orderId
+      orderId,
     );
 
     const amountPaise = toPaise(amount);
@@ -523,8 +517,7 @@ exports.confirmTerminalPayment = async (req, res) => {
 
     const duplicates = await new sql.Request(transaction)
       .input("restaurantId", sql.BigInt, membership.restaurant_id)
-      .input("reference", sql.NVarChar(150), reference)
-      .query(`
+      .input("reference", sql.NVarChar(150), reference).query(`
         SELECT id
         FROM order_payments WITH (UPDLOCK, HOLDLOCK)
         WHERE restaurant_id = @restaurantId
@@ -534,7 +527,7 @@ exports.confirmTerminalPayment = async (req, res) => {
 
     if (duplicates.recordset.length) {
       const error = new Error(
-        "This terminal transaction reference has already been used."
+        "This terminal transaction reference has already been used.",
       );
       error.statusCode = 409;
       throw error;
@@ -549,10 +542,9 @@ exports.confirmTerminalPayment = async (req, res) => {
       .input(
         "paymentNotes",
         sql.NVarChar(500),
-        `${terminalName}: cashier confirmed approval on physical terminal`
+        `${terminalName}: cashier confirmed approval on physical terminal`,
       )
-      .input("userId", sql.BigInt, req.user.userId)
-      .query(`
+      .input("userId", sql.BigInt, req.user.userId).query(`
         INSERT INTO order_payments (
           restaurant_id,
           branch_id,
@@ -587,7 +579,7 @@ exports.confirmTerminalPayment = async (req, res) => {
       transaction,
       membership.restaurant_id,
       order.branch_id,
-      orderId
+      orderId,
     );
 
     await transaction.commit();
@@ -643,14 +635,13 @@ exports.confirmUpiPayment = async (req, res) => {
     ) {
       return res.status(400).json({
         success: false,
-        message:
-          "Enter a valid order, payment and UPI UTR/reference number.",
+        message: "Enter a valid order, payment and UPI UTR/reference number.",
       });
     }
 
     const { membership, order } = await getAuthorizedOrder(
       req.user.userId,
-      orderId
+      orderId,
     );
 
     const pool = await getPool();
@@ -662,8 +653,7 @@ exports.confirmUpiPayment = async (req, res) => {
     const lockedOrders = await new sql.Request(transaction)
       .input("orderId", sql.BigInt, orderId)
       .input("restaurantId", sql.BigInt, membership.restaurant_id)
-      .input("branchId", sql.BigInt, order.branch_id)
-      .query(`
+      .input("branchId", sql.BigInt, order.branch_id).query(`
         SELECT
           id,
           restaurant_id,
@@ -680,9 +670,7 @@ exports.confirmUpiPayment = async (req, res) => {
       !lockedOrders.recordset.length ||
       lockedOrders.recordset[0].order_status === "CANCELLED"
     ) {
-      const error = new Error(
-        "Order not found or cannot accept payments."
-      );
+      const error = new Error("Order not found or cannot accept payments.");
       error.statusCode = 409;
       throw error;
     }
@@ -692,8 +680,7 @@ exports.confirmUpiPayment = async (req, res) => {
       .input("paymentId", sql.BigInt, paymentId)
       .input("restaurantId", sql.BigInt, membership.restaurant_id)
       .input("branchId", sql.BigInt, order.branch_id)
-      .input("orderId", sql.BigInt, orderId)
-      .query(`
+      .input("orderId", sql.BigInt, orderId).query(`
         SELECT id, amount, payment_method, payment_status
         FROM order_payments WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
         WHERE id = @paymentId
@@ -704,7 +691,7 @@ exports.confirmUpiPayment = async (req, res) => {
 
     if (!paymentResult.recordset.length) {
       const error = new Error(
-        "Pending UPI payment was not found for this order."
+        "Pending UPI payment was not found for this order.",
       );
       error.statusCode = 404;
       throw error;
@@ -714,16 +701,14 @@ exports.confirmUpiPayment = async (req, res) => {
 
     if (payment.payment_method !== "UPI") {
       const error = new Error(
-        "The selected payment record is not a UPI payment."
+        "The selected payment record is not a UPI payment.",
       );
       error.statusCode = 409;
       throw error;
     }
 
     if (payment.payment_status !== "PENDING") {
-      const error = new Error(
-        "This UPI payment is no longer pending."
-      );
+      const error = new Error("This UPI payment is no longer pending.");
       error.statusCode = 409;
       throw error;
     }
@@ -731,8 +716,7 @@ exports.confirmUpiPayment = async (req, res) => {
     // Prevent the same UTR from being used twice.
     const duplicateResult = await new sql.Request(transaction)
       .input("restaurantId", sql.BigInt, membership.restaurant_id)
-      .input("utr", sql.NVarChar(150), utr)
-      .query(`
+      .input("utr", sql.NVarChar(150), utr).query(`
         SELECT id
         FROM order_payments WITH (UPDLOCK, HOLDLOCK)
         WHERE restaurant_id = @restaurantId
@@ -741,9 +725,7 @@ exports.confirmUpiPayment = async (req, res) => {
       `);
 
     if (duplicateResult.recordset.length) {
-      const error = new Error(
-        "This UPI UTR/reference has already been used."
-      );
+      const error = new Error("This UPI UTR/reference has already been used.");
       error.statusCode = 409;
       throw error;
     }
@@ -751,8 +733,7 @@ exports.confirmUpiPayment = async (req, res) => {
     // Mark the pending payment as successful.
     await new sql.Request(transaction)
       .input("utr", sql.NVarChar(150), utr)
-      .input("paymentId", sql.BigInt, paymentId)
-      .query(`
+      .input("paymentId", sql.BigInt, paymentId).query(`
         UPDATE order_payments
         SET payment_status = 'SUCCESS',
             transaction_reference = @utr,
@@ -768,7 +749,7 @@ exports.confirmUpiPayment = async (req, res) => {
       transaction,
       membership.restaurant_id,
       order.branch_id,
-      orderId
+      orderId,
     );
 
     await transaction.commit();
@@ -776,8 +757,7 @@ exports.confirmUpiPayment = async (req, res) => {
 
     return res.json({
       success: true,
-      message:
-        "UPI payment recorded after manual cashier confirmation.",
+      message: "UPI payment recorded after manual cashier confirmation.",
       order_id: orderId,
       payment_id: paymentId,
       ...totals,
@@ -903,9 +883,11 @@ exports.razorpayWebhook = async (req, res) => {
     transaction = new sql.Transaction(pool);
     await transaction.begin();
 
-    const lockedResult = await new sql.Request(transaction)
-      .input("paymentId", sql.BigInt, payment.id)
-      .query(`
+    const lockedResult = await new sql.Request(transaction).input(
+      "paymentId",
+      sql.BigInt,
+      payment.id,
+    ).query(`
         SELECT id, payment_status
         FROM order_payments WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
         WHERE id = @paymentId
@@ -917,8 +899,7 @@ exports.razorpayWebhook = async (req, res) => {
     ) {
       await new sql.Request(transaction)
         .input("providerPaymentId", sql.NVarChar(255), providerPayment.id)
-        .input("paymentId", sql.BigInt, payment.id)
-        .query(`
+        .input("paymentId", sql.BigInt, payment.id).query(`
           UPDATE order_payments
           SET payment_status = 'SUCCESS',
               transaction_reference = @providerPaymentId,
@@ -933,7 +914,7 @@ exports.razorpayWebhook = async (req, res) => {
       transaction,
       payment.restaurant_id,
       payment.branch_id,
-      payment.order_id
+      payment.order_id,
     );
 
     await transaction.commit();

@@ -34,6 +34,35 @@ const getArray = (response, key) => {
   return Array.isArray(value) ? value : [];
 };
 
+const loadRazorpayCheckout = () =>
+  new Promise((resolve, reject) => {
+    if (window.Razorpay) {
+      resolve(true);
+      return;
+    }
+
+    const existingScript = document.querySelector(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]',
+    );
+
+    if (existingScript) {
+      existingScript.addEventListener("load", () => resolve(true), { once: true });
+      existingScript.addEventListener(
+        "error",
+        () => reject(new Error("Unable to load Razorpay Checkout.")),
+        { once: true },
+      );
+      return;
+    }
+
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => reject(new Error("Unable to load Razorpay Checkout."));
+    document.body.appendChild(script);
+  });
+
 // Format SQL Server local date/time text without converting it through UTC.
 // Expected input: "2026-12-08 11:55:34" (created_at_local / placed_at_local).
 const formatSqlLocalDateTime = (value) => {
@@ -86,6 +115,10 @@ function POS() {
   const [pendingCardOrder, setPendingCardOrder] = useState(null);
   const [cardProcessing, setCardProcessing] = useState(false);
   const [cardResult, setCardResult] = useState(null);
+
+  // Razorpay online payment state (separate from the local card simulator).
+  const [pendingRazorpayOrder, setPendingRazorpayOrder] = useState(null);
+  const [razorpayProcessing, setRazorpayProcessing] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -204,7 +237,7 @@ function POS() {
     });
   }, [menuItems, search, activeCategory, foodFilter]);
 
-  const paymentPending = Boolean(pendingCardOrder);
+  const paymentPending = Boolean(pendingCardOrder || pendingRazorpayOrder);
 
   const addToCart = (item) => {
     if (paymentPending) return;
@@ -401,7 +434,7 @@ function POS() {
       return;
     }
 
-    if (paymentMethod === "CARD") {
+    if (paymentMethod === "CARD" || paymentMethod === "RAZORPAY") {
       if (amountToPay <= 0) {
         setError("Enter a valid card payment amount.");
         return;
@@ -436,10 +469,10 @@ function POS() {
           menu_item_id: item.menu_item_id,
           quantity: item.quantity,
         })),
-        // Card orders are created unpaid. The simulator records the
-        // card payment only after the user chooses an outcome below.
+        // Card simulator and Razorpay orders are created unpaid.
+        // Their payment is recorded only after the respective confirmation.
         payments:
-          paymentMethod === "CARD"
+          paymentMethod === "CARD" || paymentMethod === "RAZORPAY"
             ? []
             : amountToPay > 0
               ? [
@@ -461,6 +494,24 @@ function POS() {
 
       const createdOrder = response.data.order || response.data;
       const createdOrderId = createdOrder.id || createdOrder.order?.id;
+
+      if (paymentMethod === "RAZORPAY") {
+        if (!createdOrderId) {
+          throw new Error("Order ID was not returned by the server.");
+        }
+
+        const razorpayPending = {
+          id: createdOrderId,
+          amount: amountToPay,
+          order: createdOrder,
+          table_number: selectedTable?.table_number || null,
+        };
+        setPendingRazorpayOrder(razorpayPending);
+        setSuccess("Order created as unpaid. Continue to Razorpay to collect payment.");
+        // Open Checkout only after the unpaid POS order has been saved.
+        await handleRazorpayPayment(razorpayPending);
+        return;
+      }
 
       if (paymentMethod === "CARD") {
         if (!createdOrderId) {
@@ -538,6 +589,145 @@ function POS() {
       );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const finishRazorpayOrder = async (pendingOrder, verificationData) => {
+    setSuccess(verificationData?.message || "Razorpay payment verified successfully.");
+    setInvoiceLoading(true);
+    setInvoiceError("");
+    setInvoiceData(null);
+
+    try {
+      const invoiceResponse = await api.get(
+        `/pos/orders/${pendingOrder.id}/invoice`,
+      );
+      if (invoiceResponse.data?.success && invoiceResponse.data?.invoice) {
+        setInvoiceData(invoiceResponse.data.invoice);
+      } else {
+        setInvoiceError("Payment was verified, but invoice details could not be loaded.");
+      }
+    } catch (invoiceErr) {
+      console.error("Razorpay invoice loading error:", invoiceErr);
+      setInvoiceError(
+        invoiceErr.response?.data?.message ||
+          "Payment was verified, but invoice details could not be loaded.",
+      );
+    } finally {
+      setInvoiceLoading(false);
+    }
+
+    setCompletedOrder({
+      ...pendingOrder.order,
+      table_number: pendingOrder.table_number,
+    });
+    setPendingRazorpayOrder(null);
+    setCart([]);
+    setSelectedTableId("");
+    setDiscount("0");
+    setPaymentAmount("");
+    setCustomerName("");
+    setCustomerPhone("");
+    setDeliveryAddress("");
+    loadTables(branchId);
+  };
+
+  const handleRazorpayPayment = async (pendingOrder = pendingRazorpayOrder) => {
+    if (!pendingOrder || razorpayProcessing) return;
+
+    setRazorpayProcessing(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      await loadRazorpayCheckout();
+
+      let checkoutData = pendingOrder.checkoutData;
+
+      // Create the gateway order once. Reuse it when the cashier retries
+      // after closing Checkout or after a failed attempt.
+      if (!checkoutData) {
+        const orderResponse = await api.post("/pos/payments/razorpay/order", {
+          order_id: pendingOrder.id,
+          amount: pendingOrder.amount,
+        });
+
+        checkoutData = orderResponse.data;
+        if (
+          !checkoutData?.success ||
+          !checkoutData?.razorpay_order_id ||
+          !checkoutData?.key_id
+        ) {
+          throw new Error(
+            checkoutData?.message || "Unable to start Razorpay Checkout.",
+          );
+        }
+
+        const updatedPendingOrder = { ...pendingOrder, checkoutData };
+        setPendingRazorpayOrder(updatedPendingOrder);
+        pendingOrder = updatedPendingOrder;
+      }
+
+      const checkout = new window.Razorpay({
+        key: checkoutData.key_id,
+        amount: checkoutData.amount,
+        currency: checkoutData.currency || "INR",
+        name: checkoutData.restaurant_name || "Restaurant",
+        description: `POS Order #${pendingOrder.id}`,
+        order_id: checkoutData.razorpay_order_id,
+        handler: async (paymentResponse) => {
+          try {
+            setRazorpayProcessing(true);
+            const verifyResponse = await api.post(
+              "/pos/payments/razorpay/verify",
+              paymentResponse,
+            );
+
+            if (!verifyResponse.data?.success) {
+              throw new Error(
+                verifyResponse.data?.message || "Razorpay payment verification failed.",
+              );
+            }
+
+            await finishRazorpayOrder(pendingOrder, verifyResponse.data);
+          } catch (verifyError) {
+            console.error("Razorpay verification error:", verifyError);
+            setError(
+              verifyError.response?.data?.message ||
+                verifyError.message ||
+                "Payment verification failed. Do not create another order; retry verification/support is required.",
+            );
+          } finally {
+            setRazorpayProcessing(false);
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setSuccess("Razorpay Checkout was closed. The order remains unpaid; you can retry payment.");
+            setRazorpayProcessing(false);
+          },
+        },
+        theme: { color: "#16834b" },
+      });
+
+      checkout.on("payment.failed", (event) => {
+        setError(
+          event?.error?.description ||
+            "Razorpay payment failed. The order remains unpaid; you can retry.",
+        );
+        setRazorpayProcessing(false);
+      });
+
+      checkout.open();
+    } catch (err) {
+      console.error("Razorpay Checkout error:", err);
+      setError(
+        err.response?.data?.message ||
+          err.message ||
+          "Unable to start Razorpay payment.",
+      );
+    } finally {
+      setRazorpayProcessing(false);
     }
   };
 
@@ -1449,6 +1639,15 @@ function POS() {
                 <CreditCard size={18} />
                 Card
               </button>
+
+              <button
+                className={paymentMethod === "RAZORPAY" ? "active" : ""}
+                onClick={() => changePaymentMethod("RAZORPAY")}
+                disabled={paymentPending}
+              >
+                <CreditCard size={18} />
+                Online
+              </button>
             </div>
 
             {paymentMethod === "UPI" && (
@@ -1506,7 +1705,9 @@ function POS() {
             <label className="pos-payment-label" htmlFor="pos-payment">
               {paymentMethod === "UPI"
                 ? "UPI amount to collect (₹)"
-                : "Amount received (₹)"}
+                : paymentMethod === "RAZORPAY"
+                  ? "Online payment amount (₹)"
+                  : "Amount received (₹)"}
             </label>
 
             <input
@@ -1527,9 +1728,40 @@ function POS() {
                 ? "Check that the customer has completed the UPI payment before placing the order."
                 : paymentMethod === "CARD"
                   ? "A development-only card simulation will appear after the order is created."
-                  : "Amount to be collected from the customer."}
+                  : paymentMethod === "RAZORPAY"
+                    ? "Razorpay Checkout will open after the unpaid order is created. Payment is confirmed by your backend."
+                    : "Amount to be collected from the customer."}
             </p>
           </div>
+
+          {pendingRazorpayOrder && (
+            <div className="pos-card-simulator">
+              <div className="pos-card-simulator-heading">
+                <CreditCard size={20} />
+                <div>
+                  <h3>Razorpay Online Payment</h3>
+                  <p>Test Mode or live payment, based on your backend keys.</p>
+                </div>
+              </div>
+
+              <div className="pos-card-simulator-summary">
+                <span>Order #{pendingRazorpayOrder.id}</span>
+                <strong>{formatCurrency(pendingRazorpayOrder.amount)}</strong>
+              </div>
+
+              <button
+                type="button"
+                className="pos-place-order"
+                onClick={() => handleRazorpayPayment(pendingRazorpayOrder)}
+                disabled={razorpayProcessing}
+              >
+                {razorpayProcessing ? "Opening Razorpay..." : "Retry Razorpay Payment"}
+              </button>
+              <p className="pos-payment-hint">
+                This order remains unpaid until Razorpay payment verification succeeds.
+              </p>
+            </div>
+          )}
 
           {pendingCardOrder && (
             <div className="pos-card-simulator">
@@ -1600,7 +1832,7 @@ function POS() {
             ) : (
               <>
                 <Receipt size={19} />
-                Place order · {formatCurrency(grandTotal)}
+                {paymentMethod === "RAZORPAY" ? "Create order & pay" : "Place order"} · {formatCurrency(grandTotal)}
               </>
             )}
           </button>

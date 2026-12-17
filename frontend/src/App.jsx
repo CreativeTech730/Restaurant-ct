@@ -1,10 +1,4 @@
-
-import {
-  BrowserRouter,
-  Routes,
-  Route,
-  Navigate,
-} from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import { AuthProvider } from "./context/AuthContext";
 import ProtectedRoute from "./routes/ProtectedRoute";
@@ -39,29 +33,21 @@ import Recipes from "./pages/Recipes/Recipes";
 // Finance
 import FinanceDashboard from "./pages/Finance/FinanceDashboard";
 
+// Online Orders
+import OnlineOrders from "./pages/OnlineOrders/OnlineOrders";
+
 import "./App.css";
 
 // Roles
-const MANAGEMENT_ROLES = [
-  "owner",
-  "admin",
-  "manager",
-];
+const MANAGEMENT_ROLES = ["owner", "admin", "manager"];
 
-const OPERATION_ROLES = [
-  "owner",
-  "admin",
-  "manager",
-  "cashier",
-];
+const OPERATION_ROLES = ["owner", "admin", "manager", "cashier"];
 
 // Reusable protected page layout
 function RoleProtectedPage({ allowedRoles, children }) {
   return (
     <ProtectedRoute allowedRoles={allowedRoles}>
-      <RoleLayout>
-        {children}
-      </RoleLayout>
+      <RoleLayout>{children}</RoleLayout>
     </ProtectedRoute>
   );
 }
@@ -71,28 +57,15 @@ function App() {
     <BrowserRouter>
       <AuthProvider>
         <Routes>
-
           {/* Default route */}
-          <Route
-            path="/"
-            element={<Navigate to="/login" replace />}
-          />
+          <Route path="/" element={<Navigate to="/login" replace />} />
 
           {/* Authentication */}
-          <Route
-            path="/login"
-            element={<Login />}
-          />
+          <Route path="/login" element={<Login />} />
 
-          <Route
-            path="/forgot-password"
-            element={<ForgotPassword />}
-          />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
 
-          <Route
-            path="/register"
-            element={<Register />}
-          />
+          <Route path="/register" element={<Register />} />
 
           {/* Dashboard - already has its own profile and logout */}
           <Route
@@ -179,7 +152,17 @@ function App() {
               </RoleProtectedPage>
             }
           />
-
+          {/* Online Platform Orders */}
+          <Route
+            path="/online-orders"
+            element={
+              <RoleProtectedPage
+                allowedRoles={["owner", "admin", "manager", "cashier"]}
+              >
+                <OnlineOrders />
+              </RoleProtectedPage>
+            }
+          />
           {/* Kitchen */}
           <Route
             path="/kitchen"
@@ -203,12 +186,7 @@ function App() {
             path="/tables"
             element={
               <RoleProtectedPage
-                allowedRoles={[
-                  "owner",
-                  "admin",
-                  "manager",
-                  "captain",
-                ]}
+                allowedRoles={["owner", "admin", "manager", "captain"]}
               >
                 <Tables />
               </RoleProtectedPage>
@@ -236,11 +214,7 @@ function App() {
           />
 
           {/* Unknown routes */}
-          <Route
-            path="*"
-            element={<Navigate to="/login" replace />}
-          />
-
+          <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       </AuthProvider>
     </BrowserRouter>
